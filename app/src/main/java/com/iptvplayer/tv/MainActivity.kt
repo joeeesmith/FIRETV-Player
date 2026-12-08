@@ -45,10 +45,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.rgb(3, 4, 2))
+        root.setBackgroundColor(Color.rgb(7, 7, 7))
 
         web = WebView(this)
-        web.setBackgroundColor(Color.rgb(3, 4, 2))
+        web.setBackgroundColor(Color.rgb(7, 7, 7))
         web.isFocusable = true
         web.isFocusableInTouchMode = true
         with(web.settings) {
@@ -141,17 +141,17 @@ class MainActivity : Activity() {
 
 /** Instant native loading screen: "UP THE SAINTS" with a bouncing football. */
 class SplashView(ctx: Context) : View(ctx) {
-    private val bg = Paint().apply { color = Color.rgb(3, 4, 2) }
+    private val bg = Paint().apply { color = Color.rgb(7, 7, 7) }
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(3, 4, 2) }
-    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(3, 4, 2); style = Paint.Style.STROKE }
+    private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(7, 7, 7) }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(7, 7, 7); style = Paint.Style.STROKE }
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 0, 0, 0) }
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 158, 247, 3) }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 215, 25, 32) }
     private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(215, 25, 32) }
     private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); letterSpacing = 0.12f
     }
-    private val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(158, 247, 3); textAlign = Paint.Align.CENTER; letterSpacing = 0.25f }
+    private val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(150, 150, 146); textAlign = Paint.Align.CENTER; letterSpacing = 0.25f }
     private var t = 0f
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 900; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()

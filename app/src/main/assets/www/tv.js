@@ -33,6 +33,7 @@
   }
 
   // ───────────── Icons (simple line icons; emoji look messy on TVs) ─────────────
+  var LOGO = '<svg viewBox="0 0 120 120"><rect x="6" y="6" width="108" height="108" rx="26" fill="#D71920"/><ellipse cx="60" cy="30" rx="22" ry="6" fill="none" stroke="#fff" stroke-width="4"/><path d="M48 46 L84 66 L48 86 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/></svg>';
   var ICON = {
     home: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/>',
     live: '<rect x="2" y="6" width="20" height="14" rx="2"/><path d="m8 2 4 4 4-4"/>',
@@ -334,7 +335,7 @@
   var railEls = [], railT;
   function renderRail() {
     var rail = $('#rail');
-    rail.innerHTML = '<div class="brand"><div class="b">' + icon('play') + '</div><span>IPTV Player</span></div>' +
+    rail.innerHTML = '<div class="brand"><div class="b">' + LOGO + '</div><span>IPTV Player</span></div>' +
       NAV.map(function (n) { return '<div class="nav' + (S.section === n[0] ? ' sel' : '') + '">' + icon(n[2]) + '<span>' + n[1] + '</span></div>'; }).join('') +
       '<div class="rail-foot">' + (S.refreshing ? 'Updating library…' : S.raw.live ? 'Library updated ' + ago(S.raw.live.cachedAt) : '') + '</div>';
     railEls = [].slice.call(rail.querySelectorAll('.nav'));
@@ -1043,7 +1044,7 @@
     resetZones(); delete Z.rail;
     var el = $('#login');
     el.classList.remove('hidden');
-    el.innerHTML = '<div class="login-card"><h1>Sign in</h1><div class="sub">Enter the details from your IPTV provider (Xtream Codes).</div>' +
+    el.innerHTML = '<div class="login-card"><div class="login-brand"><div class="logo-mark">' + LOGO + '</div><b>IPTV PLAYER</b></div><h1>Sign in</h1><div class="sub">Enter the details from your IPTV provider (Xtream Codes).</div>' +
       '<div class="field f"><label>Server URL</label><input id="lserver" placeholder="http://provider.example:8080" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
       '<div class="field f"><label>Username</label><input id="luser" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
       '<div class="field f"><label>Password</label><input id="lpass" type="password"></div>' +

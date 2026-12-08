@@ -188,11 +188,11 @@ class PlayerActivity : Activity() {
         }
         infoTitle = text(24f, bold = true)
         infoSub = text(14f, Color.rgb(200, 200, 196))
-        infoEpg = text(15f, Color.rgb(158, 247, 3))
+        infoEpg = text(15f, Color.rgb(226, 35, 42))
         progressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(158, 247, 3))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(226, 35, 42))
         }
         timeText = text(14f, Color.rgb(220, 220, 216)).apply { setPadding(dp(14f).toInt(), 0, 0, 0) }
         progressRow.addView(progress, LinearLayout.LayoutParams(0, dp(6f).toInt(), 1f))
@@ -206,7 +206,7 @@ class PlayerActivity : Activity() {
                     else "◀ ▶  rewind / forward     OK  pause     ☰  audio · subtitles · picture     BACK  exit"
 
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        spinner = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(158, 247, 3)) }
+        spinner = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(226, 35, 42)) }
         status = text(16f, Color.rgb(220, 220, 216)).apply { gravity = Gravity.CENTER; setPadding(0, dp(12f).toInt(), 0, 0) }
         center.addView(spinner, LinearLayout.LayoutParams(dp(56f).toInt(), dp(56f).toInt()))
         center.addView(status)
