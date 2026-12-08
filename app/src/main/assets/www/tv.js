@@ -1149,6 +1149,14 @@
     if (A) A.ready();
     var conn = A ? A.connection() : '';
     if (!conn) { loader(false); showLogin(); return; }
+    if (!('size' in loadJSON('settings', {}))) {
+      // Already signed in from an older version: ask about screen size once.
+      loader(false);
+      var el = $('#login'); el.classList.remove('hidden'); S.loginOpen = true;
+      loadKind('live').catch(function () {});
+      pickSize(el, function () { el.classList.add('hidden'); el.innerHTML = ''; S.loginOpen = false; loader(true, 'Loading…'); startApp(false); });
+      return;
+    }
     loader(true, 'Loading…');
     startApp(false);
   }
