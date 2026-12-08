@@ -1,0 +1,424 @@
+package com.iptvplayer.tv
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * Full-screen player (Media3/ExoPlayer: HLS, MPEG-TS, MKV, MP4, AC-3/E-AC-3 via the Fire TV's decoders).
+ *
+ * Remote: ▲/▼ change channel (live) · ◀/▶ seek (films/episodes) · OK show info or pause · ☰ audio/subtitles/aspect · Back exit.
+ */
+@OptIn(UnstableApi::class)
+class PlayerActivity : Activity() {
+    private lateinit var player: ExoPlayer
+    private lateinit var view: PlayerView
+    private lateinit var info: LinearLayout
+    private lateinit var infoTitle: TextView
+    private lateinit var infoSub: TextView
+    private lateinit var infoEpg: TextView
+    private lateinit var progressRow: LinearLayout
+    private lateinit var progress: ProgressBar
+    private lateinit var timeText: TextView
+    private lateinit var status: TextView
+    private lateinit var spinner: ProgressBar
+    private lateinit var nextCard: TextView
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var creds: Creds? = null
+    private lateinit var kind: String
+    private lateinit var items: JSONArray
+    private var index = 0
+    private var liveFormat = "ts"
+    private var tz: String? = null
+    private var autoplayNext = true
+    private var countdownSecs = 10
+    private var usingFallback = false
+    private var retries = 0
+    private val results = LinkedHashMap<String, JSONObject>()
+    private var countdown = -1
+    private var aspectMode = 0
+    private val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+
+    private val isLive get() = kind == "live"
+    private val seekable get() = !isLive
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        creds = CredStore.load(this)
+        val p = JSONObject(intent.getStringExtra("payload") ?: "{}")
+        kind = p.optString("kind", "live")
+        items = p.optJSONArray("items") ?: JSONArray()
+        index = p.optInt("index", 0).coerceIn(0, maxOf(0, items.length() - 1))
+        liveFormat = p.optString("format", "ts")
+        tz = p.optString("tz").ifEmpty { null }
+        autoplayNext = p.optBoolean("autoplayNext", true)
+        countdownSecs = p.optInt("countdown", 10)
+        buildUi()
+
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(12000).setReadTimeoutMs(20000)
+        val load = DefaultLoadControl.Builder()
+            // Start quickly: 1 s of media is enough to begin; keep a healthy buffer after that.
+            .setBufferDurationsMs(15000, 50000, 1000, 2500)
+            .build()
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+            .setLoadControl(load)
+            .build()
+        view.player = player
+        player.addListener(listener)
+        playCurrent(p.optDouble("startAt", 0.0))
+    }
+
+    // ───────── UI ─────────
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+    private fun text(size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setShadowLayer(6f, 0f, 1f, Color.BLACK)
+    }
+    private fun panel(radius: Float, color: Int) = GradientDrawable().apply { cornerRadius = dp(radius); setColor(color) }
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+        view = PlayerView(this).apply {
+            useController = false
+            setShutterBackgroundColor(Color.BLACK)
+            keepScreenOn = true
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+
+        info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(28f).toInt(), dp(18f).toInt(), dp(28f).toInt(), dp(18f).toInt())
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(Color.argb(235, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+        }
+        infoTitle = text(24f, bold = true)
+        infoSub = text(14f, Color.rgb(200, 200, 196))
+        infoEpg = text(15f, Color.rgb(158, 247, 3))
+        progressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(158, 247, 3))
+        }
+        timeText = text(14f, Color.rgb(220, 220, 216)).apply { setPadding(dp(14f).toInt(), 0, 0, 0) }
+        progressRow.addView(progress, LinearLayout.LayoutParams(0, dp(6f).toInt(), 1f))
+        progressRow.addView(timeText)
+        val hint = text(12f, Color.rgb(150, 150, 146))
+        info.addView(infoTitle); info.addView(infoSub); info.addView(infoEpg)
+        info.addView(progressRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f).toInt() })
+        info.addView(hint, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8f).toInt() })
+        root.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        hint.text = if (kind == "live") "▲ ▼  change channel     OK  info     ☰  audio · subtitles · picture     BACK  exit"
+                    else "◀ ▶  rewind / forward     OK  pause     ☰  audio · subtitles · picture     BACK  exit"
+
+        val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        spinner = ProgressBar(this).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.rgb(158, 247, 3)) }
+        status = text(16f, Color.rgb(220, 220, 216)).apply { gravity = Gravity.CENTER; setPadding(0, dp(12f).toInt(), 0, 0) }
+        center.addView(spinner, LinearLayout.LayoutParams(dp(56f).toInt(), dp(56f).toInt()))
+        center.addView(status)
+        root.addView(center, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
+        nextCard = text(17f, bold = true).apply {
+            background = panel(18f, Color.argb(240, 14, 16, 19))
+            setPadding(dp(22f).toInt(), dp(16f).toInt(), dp(22f).toInt(), dp(16f).toInt())
+            visibility = View.GONE
+        }
+        root.addView(nextCard, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(32f).toInt(), dp(120f).toInt()) })
+        setContentView(root)
+    }
+
+    private val hideInfo = Runnable { if (player.isPlaying) info.animate().alpha(0f).setDuration(250).start() }
+    private fun showInfo(ms: Long = 4000) {
+        info.animate().cancel(); info.alpha = 1f
+        ui.removeCallbacks(hideInfo); ui.postDelayed(hideInfo, ms)
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (seekable) {
+                val d = player.duration; val pos = player.currentPosition
+                if (d > 0) { progress.progress = (pos * 1000 / d).toInt(); timeText.text = "${clock(pos)} / ${clock(d)}" }
+                record()
+            }
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun clock(ms: Long): String {
+        val s = ms / 1000; val h = s / 3600; val m = (s % 3600) / 60; val x = s % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, x) else String.format(Locale.US, "%d:%02d", m, x)
+    }
+
+    private fun setStatus(msg: String?, busy: Boolean) {
+        status.text = msg ?: ""
+        status.visibility = if (msg == null) View.GONE else View.VISIBLE
+        spinner.visibility = if (busy) View.VISIBLE else View.GONE
+    }
+
+    // ───────── Playback ─────────
+
+    private fun current(): JSONObject = items.optJSONObject(index) ?: JSONObject()
+
+    private fun urlFor(it: JSONObject, fallback: Boolean): String? {
+        val c = creds ?: return null
+        val fmtWanted = if (fallback) (if (liveFormat == "m3u8") "ts" else "m3u8") else liveFormat
+        return when (kind) {
+            "live" -> Xtream.liveUrl(c, it.optLong("id"), fmtWanted)
+            "catchup" -> Xtream.catchupUrl(c, it.optLong("id"), it.optLong("start"), it.optLong("end"), tz, fmtWanted)
+            "movie" -> Xtream.movieUrl(c, it.optLong("id"), it.optString("ext"))
+            else -> Xtream.episodeUrl(c, it.optString("id"), it.optString("ext"))
+        }
+    }
+
+    private fun playCurrent(startAtSec: Double = 0.0, fallback: Boolean = false) {
+        val it = current()
+        usingFallback = fallback
+        countdown = -1; nextCard.visibility = View.GONE
+        infoTitle.text = buildString {
+            if (isLive && it.has("number") && !it.isNull("number")) append(it.optString("number")).append("  ")
+            append(it.optString("title"))
+        }
+        infoSub.text = it.optString("subtitle")
+        infoEpg.text = ""
+        progressRow.visibility = if (seekable) View.VISIBLE else View.GONE
+        showInfo(if (isLive) 3500 else 4000)
+        setStatus(null, true)
+        val url = urlFor(it, fallback) ?: run { setStatus("You're signed out. Go back and sign in again.", false); return }
+        player.setMediaItem(MediaItem.fromUri(url))
+        player.prepare()
+        if (startAtSec > 0) player.seekTo((startAtSec * 1000).toLong())
+        player.playWhenReady = true
+        if (isLive) loadEpg(it.optLong("id"))
+        ui.removeCallbacks(ticker); ui.post(ticker)
+    }
+
+    private fun loadEpg(streamId: Long) {
+        val c = creds ?: return
+        val idx = index
+        io.execute {
+            val list = Xtream.shortEpg(c, streamId, 4)
+            val now = System.currentTimeMillis()
+            val cur = list.firstOrNull { it.first <= now && it.second > now }
+            val nxt = list.firstOrNull { it.first > now }
+            val txt = buildString {
+                if (cur != null) append("NOW  ").append(fmt.format(Date(cur.first))).append("  ").append(cur.third)
+                if (nxt != null) { if (isNotEmpty()) append("\n"); append("NEXT  ").append(fmt.format(Date(nxt.first))).append("  ").append(nxt.third) }
+            }
+            ui.post { if (idx == index) infoEpg.text = txt }
+        }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            when (state) {
+                Player.STATE_BUFFERING -> setStatus(if (retries > 0) "Reconnecting…" else null, true)
+                Player.STATE_READY -> { retries = 0; setStatus(null, false) }
+                Player.STATE_ENDED -> onEnded()
+                else -> {}
+            }
+        }
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) showInfo(2500) else if (seekable) showInfo(600000) }
+        override fun onPlayerError(error: PlaybackException) = handleError(error)
+    }
+
+    private fun handleError(e: PlaybackException) {
+        val code = e.errorCode
+        val network = code in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+        val format = code in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player.seekToDefaultPosition(); player.prepare(); return }
+        // Live/catch-up: try the other stream format once (.ts ↔ .m3u8).
+        if ((isLive || kind == "catchup") && !usingFallback && (format || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) {
+            playCurrent(0.0, true); return
+        }
+        if (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            setStatus("The provider refused this stream.\nYour account may be at its connection limit.\n\nOK  try again     BACK  exit", false); return
+        }
+        if (network && retries < 5) {
+            retries++
+            val pos = if (seekable) player.currentPosition / 1000.0 else 0.0
+            setStatus("Reconnecting… (attempt $retries)", true)
+            ui.postDelayed({ playCurrent(pos, usingFallback) }, minOf(8000L, 1000L shl retries))
+            return
+        }
+        setStatus(if (format) "This stream's format isn't supported on this device.\n\nBACK  exit" else "The stream couldn't be played.\n\nOK  try again     BACK  exit", false)
+    }
+
+    private fun onEnded() {
+        if (isLive) { retries++; playCurrent(0.0, usingFallback); return }
+        record(completed = true)
+        if (kind == "episode" && autoplayNext && index + 1 < items.length()) startCountdown()
+        else setStatus("Finished\n\nOK  watch again     BACK  exit", false)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (countdown < 0) return
+            if (countdown == 0) { nextEpisode(); return }
+            val n = items.optJSONObject(index + 1) ?: return
+            nextCard.text = "Next episode in ${countdown}s\n${n.optString("subtitle")}  ·  ${n.optString("title")}\n\nOK  play now     BACK  cancel"
+            nextCard.visibility = View.VISIBLE
+            countdown--
+            ui.postDelayed(this, 1000)
+        }
+    }
+    private fun startCountdown() { countdown = countdownSecs; ui.post(tick) }
+    private fun cancelCountdown() { countdown = -1; ui.removeCallbacks(tick); nextCard.visibility = View.GONE; setStatus("Finished\n\nOK  watch again     BACK  exit", false) }
+    private fun nextEpisode() {
+        if (index + 1 >= items.length()) return
+        record(); index++; retries = 0
+        playCurrent(items.optJSONObject(index)?.optDouble("startAt", 0.0) ?: 0.0)
+    }
+
+    private fun zap(delta: Int) {
+        if (items.length() < 2) { showInfo(); return }
+        index = (index + delta + items.length()) % items.length()
+        retries = 0
+        playCurrent()
+    }
+
+    private fun record(completed: Boolean = false) {
+        if (kind != "movie" && kind != "episode") return
+        val it = current()
+        val d = player.duration; val pos = player.currentPosition
+        if (d <= 0 || pos <= 0) return
+        results[it.optString("id")] = JSONObject().put("kind", kind).put("id", it.optString("id"))
+            .put("position", (if (completed) d else pos) / 1000.0).put("duration", d / 1000.0)
+    }
+
+    // ───────── Remote control ─────────
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BACK -> {
+                if (countdown >= 0) { cancelCountdown(); return true }
+                finishWithResult(); return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (isLive) zap(-1) else showInfo(); return true }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (isLive) zap(1) else showInfo(); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (seekable) { player.seekTo(maxOf(0L, player.currentPosition - (if (event.repeatCount > 3) 30000 else 10000))); showInfo() } else showInfo()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (seekable) { player.seekTo(player.currentPosition + (if (event.repeatCount > 3) 60000 else 30000)); showInfo() } else showInfo()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                when {
+                    countdown >= 0 -> { ui.removeCallbacks(tick); countdown = -1; nextEpisode() }
+                    status.visibility == View.VISIBLE && !player.isPlaying && player.playbackState != Player.STATE_BUFFERING -> {
+                        retries = 0
+                        if (player.playbackState == Player.STATE_ENDED) { player.seekTo(0); player.play(); setStatus(null, false) }
+                        else playCurrent(if (seekable) player.currentPosition / 1000.0 else 0.0, usingFallback)
+                    }
+                    seekable -> { if (player.isPlaying) player.pause() else player.play(); showInfo() }
+                    else -> showInfo()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MENU -> { showOptions(); return true }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun showOptions() {
+        val audio = mutableListOf<Pair<String, Tracks.Group?>>()
+        val subs = mutableListOf<Pair<String, Tracks.Group?>>(Pair("Subtitles off", null))
+        for (g in player.currentTracks.groups) {
+            if (!g.isSupported) continue
+            val f = g.getTrackFormat(0)
+            val label = listOfNotNull(f.label, f.language?.let { Locale(it).displayLanguage }).firstOrNull()?.takeIf { it.isNotBlank() } ?: "Track ${audio.size + 1}"
+            when (g.type) {
+                C.TRACK_TYPE_AUDIO -> audio.add(Pair("Audio: $label" + (if (g.isSelected) "  ✓" else ""), g))
+                C.TRACK_TYPE_TEXT -> subs.add(Pair("Subtitles: $label" + (if (g.isSelected) "  ✓" else ""), g))
+            }
+        }
+        val aspects = listOf("Picture: Fit", "Picture: Fill screen", "Picture: Stretch")
+        val labels = audio.map { it.first } + subs.map { it.first } + aspects
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Options")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val params = player.trackSelectionParameters.buildUpon()
+                when {
+                    which < audio.size -> audio[which].second?.let { params.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, 0)) }
+                    which < audio.size + subs.size -> {
+                        val g = subs[which - audio.size].second
+                        if (g == null) params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        else params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
+                    }
+                    else -> {
+                        aspectMode = which - audio.size - subs.size
+                        view.resizeMode = when (aspectMode) { 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; 2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
+                        return@setItems
+                    }
+                }
+                player.trackSelectionParameters = params.build()
+            }
+            .show()
+    }
+
+    private fun finishWithResult() {
+        record()
+        val arr = JSONArray()
+        results.values.forEach { arr.put(it) }
+        val out = JSONObject().put("records", arr).put("kind", kind)
+        if (isLive) out.put("lastChannel", current())
+        setResult(RESULT_OK, Intent().putExtra("result", out.toString()))
+        finish()
+    }
+
+    override fun onStop() { super.onStop(); if (!isFinishing) player.pause() }
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        io.shutdownNow()
+        player.release()
+        super.onDestroy()
+    }
+}

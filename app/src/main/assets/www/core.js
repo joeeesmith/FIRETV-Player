@@ -1,0 +1,817 @@
+/*
+ * IPTVCore — platform-neutral product logic shared by the Mac app (Electron) and, later, the
+ * Fire TV app (Android WebView shell / or as the reference for a Kotlin port).
+ *
+ * Contains: Xtream Codes client + lenient parsing, server URL handling, error model, language
+ * filter, library sections (dedupe, categories, search, recently added), favourites/history/resume
+ * rules, next-episode logic, live capability rules, and log redaction. No UI, no Node/DOM APIs
+ * except `fetch`, which is injectable.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.IPTVCore = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // ───────────────────────────── Lenient value helpers ─────────────────────────────
+
+  function str(v) {
+    if (v === null || v === undefined || v === false) return null;
+    if (typeof v === 'string') { const t = v.trim(); return t ? t : null; }
+    if (typeof v === 'number' && isFinite(v)) return Number.isInteger(v) ? String(v) : String(v);
+    if (v === true) return '1';
+    if (Array.isArray(v)) return v.length ? str(v[0]) : null;
+    return null;
+  }
+  function int(v) {
+    if (typeof v === 'number' && isFinite(v)) return Math.trunc(v);
+    if (typeof v === 'string') { const n = Number(v.trim()); return v.trim() !== '' && isFinite(n) ? Math.trunc(n) : null; }
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return null;
+  }
+  function num(v) {
+    if (typeof v === 'number' && isFinite(v)) return v;
+    if (typeof v === 'string') { const n = Number(v.trim().replace(',', '.')); return v.trim() !== '' && isFinite(n) ? n : null; }
+    return null;
+  }
+  function bool(v) {
+    if (typeof v === 'boolean') return v;
+    const i = int(v);
+    if (i !== null) return i !== 0;
+    return typeof v === 'string' && /^(true|yes)$/i.test(v);
+  }
+  function first(obj, ...keys) {
+    for (const k of keys) { const s = str(obj && obj[k]); if (s !== null) return s; }
+    return null;
+  }
+  /** Lowercased, accent-insensitive form for matching and search. */
+  function fold(s) {
+    return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  }
+  function b64(s) {
+    if (!s || typeof s !== 'string') return s;
+    const t = s.trim();
+    if (t.length < 4 || t.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(t)) return s;
+    try {
+      let bytes;
+      if (typeof Buffer !== 'undefined') bytes = Buffer.from(t, 'base64');
+      else bytes = Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return text || s;
+    } catch { return s; }
+  }
+  /** Turns a JSON list response that may be an array, an index-keyed object, or an empty sentinel into an array. */
+  function asList(data) {
+    if (Array.isArray(data)) return data;
+    if (data && typeof data === 'object') {
+      const keys = Object.keys(data);
+      if (!keys.length) return [];
+      return keys.sort((a, b) => (Number(a) || 0) - (Number(b) || 0)).map((k) => data[k]).filter((x) => x && typeof x === 'object');
+    }
+    return [];
+  }
+
+  // ───────────────────────────── Errors ─────────────────────────────
+
+  const ERR = {
+    invalidServerURL: ['That server address doesn\'t look right.', 'Enter the full address your provider gave you, for example https://example.com:8080.'],
+    invalidCredentials: ['The username or password was not accepted.', 'Check the username and password with your provider. They are case-sensitive.'],
+    accountInactive: ['This account is not active.', 'Contact your provider to renew or re-enable the subscription.'],
+    unreachable: ['The server couldn\'t be reached.', 'Check your internet connection and the server address.'],
+    timeout: ['The server took too long to respond.', 'The server may be busy. Try again in a moment.'],
+    secureConnectionFailed: ['A secure connection to the server couldn\'t be established.', 'Try the http:// version of the address if your provider supports it.'],
+    httpStatus: ['The server returned an error.', 'Try again later. If it keeps happening, contact your provider.'],
+    unsupportedResponse: ['The server\'s response wasn\'t understood.', 'This server may not be Xtream Codes-compatible.'],
+    cancelled: ['The request was cancelled.', ''],
+  };
+
+  class XtreamError extends Error {
+    constructor(code, detail, status) {
+      const [msg, hint] = ERR[code] || ERR.unsupportedResponse;
+      let message = msg;
+      if (code === 'accountInactive' && detail) message = `This account is ${String(detail).toLowerCase()}.`;
+      if (code === 'httpStatus' && status) message = `The server returned an error (HTTP ${status}).`;
+      if (code === 'unsupportedResponse' && detail) message = detail;
+      super(message);
+      this.name = 'XtreamError';
+      this.code = code;
+      this.detail = detail || null;
+      this.status = status || null;
+      this.hint = code === 'httpStatus' && status === 404 ? 'This address doesn\'t appear to be an Xtream Codes-compatible server.'
+        : code === 'unreachable' && detail ? `${hint} (${detail})` : hint;
+    }
+    get isTransport() { return this.code === 'unreachable' || this.code === 'timeout' || this.code === 'secureConnectionFailed'; }
+    toJSON() { return { code: this.code, message: this.message, hint: this.hint, status: this.status }; }
+  }
+
+  function mapError(e) {
+    if (e instanceof XtreamError) return e;
+    if (e && e.name === 'AbortError') return new XtreamError('timeout');
+    const c = (e && (e.cause && (e.cause.code || e.cause.name))) || (e && e.code) || '';
+    const m = String((e && e.message) || '') + ' ' + String((e && e.cause && e.cause.message) || '');
+    if (/TIMEOUT|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|HeadersTimeout/i.test(c + m)) return new XtreamError('timeout');
+    if (/CERT|SSL|TLS|self.signed|unable to verify/i.test(c + m)) return new XtreamError('secureConnectionFailed');
+    if (/ENOTFOUND|EAI_AGAIN/i.test(c + m)) return new XtreamError('unreachable', 'Server name not found');
+    if (/ECONNREFUSED/i.test(c + m)) return new XtreamError('unreachable', 'Connection refused');
+    if (/ECONNRESET|socket hang up|other side closed/i.test(c + m)) return new XtreamError('unreachable', 'Connection lost');
+    if (/ENETUNREACH|EHOSTUNREACH|ENOTCONN|offline|Failed to fetch|NetworkError/i.test(c + m)) return new XtreamError('unreachable', 'No network connection');
+    return new XtreamError('unreachable', (e && e.message) || 'Network error');
+  }
+
+  // ───────────────────────────── Server addresses ─────────────────────────────
+
+  /** Candidate base URLs for user input, most secure first. */
+  function serverCandidates(raw) {
+    let s = String(raw || '').trim();
+    if (!s || /\s/.test(s)) return [];
+    const hadScheme = /^https?:\/\//i.test(s);
+    if (!hadScheme) s = 'https://' + s;
+    let u;
+    try { u = new URL(s); } catch { return []; }
+    if (!u.hostname) return [];
+    let path = u.pathname.replace(/\/(player_api|get|xmltv|panel_api)\.php$/i, '').replace(/\/+$/, '');
+    const base = `${u.protocol.toLowerCase()}//${u.host}${path}`;
+    if (hadScheme) return [base];
+    return [base, `http://${u.host}${path}`];
+  }
+
+  // ───────────────────────────── Model normalisers ─────────────────────────────
+
+  function category(r) {
+    const id = first(r, 'category_id');
+    if (!id) return null;
+    const p = first(r, 'parent_id');
+    return { id, name: first(r, 'category_name') || 'Uncategorised', parentId: p && p !== '0' ? p : null };
+  }
+  function liveChannel(r) {
+    const id = int(r && r.stream_id);
+    if (id === null) return null;
+    return {
+      id, number: int(r.num), name: first(r, 'name') || `Channel ${id}`, logo: first(r, 'stream_icon'),
+      epgId: first(r, 'epg_channel_id'), categoryId: first(r, 'category_id'), added: int(r.added),
+      hasArchive: bool(r.tv_archive), archiveDays: int(r.tv_archive_duration) || 0,
+    };
+  }
+  function movie(r) {
+    const id = int(r && r.stream_id);
+    if (id === null) return null;
+    return {
+      id, number: int(r.num), name: first(r, 'name', 'title') || `Movie ${id}`, poster: first(r, 'stream_icon', 'cover'),
+      categoryId: first(r, 'category_id'), added: int(r.added), rating: num(r.rating), ext: first(r, 'container_extension'),
+    };
+  }
+  function series(r) {
+    const id = int(r && r.series_id);
+    if (id === null) return null;
+    const bd = Array.isArray(r.backdrop_path) ? str(r.backdrop_path[0]) : str(r.backdrop_path);
+    const rd = first(r, 'releaseDate', 'release_date');
+    return {
+      id, number: int(r.num), name: first(r, 'name', 'title') || `Series ${id}`, cover: first(r, 'cover'),
+      plot: first(r, 'plot'), cast: first(r, 'cast'), director: first(r, 'director'), genre: first(r, 'genre'),
+      releaseDate: rd, year: rd && rd.length >= 4 ? rd.slice(0, 4) : null, added: int(r.last_modified),
+      rating: num(r.rating), backdrop: bd, categoryId: first(r, 'category_id'),
+    };
+  }
+  function episode(r, seasonKey) {
+    const id = first(r, 'id', 'stream_id');
+    if (!id) return null;
+    const info = r.info && typeof r.info === 'object' && !Array.isArray(r.info) ? r.info : {};
+    let season = int(r.season);
+    const sk = int(seasonKey);
+    if (season === null) season = sk !== null ? sk : 1;
+    else if (season === 1 && sk !== null && sk !== 1) season = sk;
+    const number = int(r.episode_num) || 0;
+    return {
+      id, season, number, title: first(r, 'title', 'name') || `Episode ${number}`, ext: first(r, 'container_extension'),
+      plot: first(info, 'plot', 'overview'), image: first(info, 'movie_image', 'cover_big'),
+      duration: int(info.duration_secs), rating: num(info.rating), releaseDate: first(info, 'releasedate', 'air_date'),
+    };
+  }
+  function parseSeriesInfo(data, seriesId) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new XtreamError('unsupportedResponse', 'Series details were in an unexpected format.');
+    const eps = [];
+    const e = data.episodes;
+    if (e && !Array.isArray(e) && typeof e === 'object') {
+      for (const k of Object.keys(e)) for (const r of asList(e[k])) { const x = episode(r, k); if (x) eps.push(x); }
+    } else if (Array.isArray(e)) {
+      for (const item of e) {
+        if (Array.isArray(item)) for (const r of item) { const x = episode(r); if (x) eps.push(x); }
+        else { const x = episode(item); if (x) eps.push(x); }
+      }
+    }
+    const seen = new Set();
+    const episodes = eps.filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => a.season - b.season || a.number - b.number);
+    const seasons = asList(data.seasons).map((s) => ({
+      number: int(s.season_number), name: first(s, 'name'), cover: first(s, 'cover_big', 'cover'), overview: first(s, 'overview'),
+    })).filter((s) => s.number !== null).sort((a, b) => a.number - b.number);
+    const info = data.info && typeof data.info === 'object' && !Array.isArray(data.info) ? data.info : {};
+    return {
+      seriesId, seasons, episodes, fetchedAt: Date.now(),
+      plot: first(info, 'plot'), genre: first(info, 'genre'), cast: first(info, 'cast'),
+      releaseDate: first(info, 'releaseDate', 'release_date'), rating: num(info.rating), cover: first(info, 'cover'),
+      backdrop: Array.isArray(info.backdrop_path) ? str(info.backdrop_path[0]) : str(info.backdrop_path),
+    };
+  }
+  function playableSeasons(details) { return [...new Set(details.episodes.map((e) => e.season))].sort((a, b) => a - b); }
+
+  function parseVodInfo(data) {
+    const info = data && data.info && typeof data.info === 'object' && !Array.isArray(data.info) ? data.info : {};
+    const md = data && data.movie_data && typeof data.movie_data === 'object' && !Array.isArray(data.movie_data) ? data.movie_data : {};
+    const rd = first(info, 'releasedate', 'release_date', 'releaseDate');
+    return {
+      plot: first(info, 'plot', 'description'), genre: first(info, 'genre'), releaseDate: rd, year: rd && rd.length >= 4 ? rd.slice(0, 4) : null,
+      duration: int(info.duration_secs), durationText: first(info, 'duration'), rating: num(info.rating),
+      cast: first(info, 'cast', 'actors'), director: first(info, 'director'), poster: first(info, 'movie_image', 'cover_big'),
+      backdrop: Array.isArray(info.backdrop_path) ? str(info.backdrop_path[0]) : str(info.backdrop_path), ext: first(md, 'container_extension'),
+    };
+  }
+
+  function parseEPG(data) {
+    const list = asList(data && data.epg_listings);
+    const out = [];
+    for (const r of list) {
+      let start = int(r.start_timestamp), end = int(r.stop_timestamp) || int(r.end_timestamp);
+      if (start === null && r.start) start = Date.parse(String(r.start).replace(' ', 'T') + 'Z') / 1000;
+      if (end === null && (r.end || r.stop)) end = Date.parse(String(r.end || r.stop).replace(' ', 'T') + 'Z') / 1000;
+      if (!start || !end || end <= start) continue;
+      const title = b64(str(r.title) || '') || 'Untitled programme';
+      out.push({
+        id: str(r.id) || String(start), title, description: r.description ? b64(str(r.description)) : null,
+        start: start * 1000, end: end * 1000, hasArchive: bool(r.has_archive),
+      });
+    }
+    const seen = new Set();
+    return out.sort((a, b) => a.start - b.start).filter((e) => !seen.has(e.start) && seen.add(e.start));
+  }
+
+  function parseAccount(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new XtreamError('unsupportedResponse', 'The server did not return Xtream Codes account data.');
+    }
+    const u = data.user_info;
+    if (!u || typeof u !== 'object') throw new XtreamError('invalidCredentials');
+    const s = data.server_info || {};
+    const exp = int(u.exp_date);
+    return {
+      auth: int(u.auth) === 1, status: str(u.status), expiresAt: exp && exp > 946684800 ? exp * 1000 : null,
+      isTrial: int(u.is_trial) === 1, activeConnections: int(u.active_cons), maxConnections: int(u.max_connections),
+      allowedFormats: Array.isArray(u.allowed_output_formats) ? u.allowed_output_formats.map(str).filter(Boolean) : [],
+      serverTimezone: str(s.timezone), message: str(u.message),
+    };
+  }
+
+  // ───────────────────────────── Client ─────────────────────────────
+
+  function enc(s) { return encodeURIComponent(s); }
+
+  class XtreamClient {
+    /** @param creds {server, username, password}; @param fetchImpl optional fetch */
+    constructor(creds, fetchImpl, userAgent) {
+      this.creds = creds;
+      this.fetch = fetchImpl || ((...a) => fetch(...a));
+      this.userAgent = userAgent || 'IPTVPlayer/1.0';
+    }
+    get base() { return this.creds.server.replace(/\/+$/, ''); }
+    apiURL(action, params) {
+      const q = [`username=${enc(this.creds.username)}`, `password=${enc(this.creds.password)}`];
+      if (action) q.push(`action=${enc(action)}`);
+      for (const k of Object.keys(params || {}).sort()) q.push(`${enc(k)}=${enc(params[k])}`);
+      return `${this.base}/player_api.php?${q.join('&')}`;
+    }
+    xmltvURL() { return `${this.base}/xmltv.php?username=${enc(this.creds.username)}&password=${enc(this.creds.password)}`; }
+    liveURL(id, format) { return `${this.base}/live/${enc(this.creds.username)}/${enc(this.creds.password)}/${id}.${format === 'm3u8' ? 'm3u8' : 'ts'}`; }
+    movieURL(id, ext) { return `${this.base}/movie/${enc(this.creds.username)}/${enc(this.creds.password)}/${id}.${ext || 'mp4'}`; }
+    episodeURL(id, ext) { return `${this.base}/series/${enc(this.creds.username)}/${enc(this.creds.password)}/${enc(id)}.${ext || 'mp4'}`; }
+    /** /timeshift/{u}/{p}/{minutes}/{YYYY-MM-DD:HH-MM}/{id}.{ext}, start in the server's timezone. */
+    catchupURL(id, programme, serverTimezone, format) {
+      const minutes = Math.max(1, Math.ceil((programme.end - programme.start) / 60000));
+      let parts;
+      try {
+        const f = new Intl.DateTimeFormat('en-GB', { timeZone: serverTimezone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+        parts = Object.fromEntries(f.formatToParts(new Date(programme.start)).map((p) => [p.type, p.value]));
+      } catch {
+        const d = new Date(programme.start);
+        const p2 = (n) => String(n).padStart(2, '0');
+        parts = { year: d.getUTCFullYear(), month: p2(d.getUTCMonth() + 1), day: p2(d.getUTCDate()), hour: p2(d.getUTCHours()), minute: p2(d.getUTCMinutes()) };
+      }
+      const hour = parts.hour === '24' ? '00' : parts.hour;
+      const start = `${parts.year}-${parts.month}-${parts.day}:${hour}-${parts.minute}`;
+      return `${this.base}/timeshift/${enc(this.creds.username)}/${enc(this.creds.password)}/${minutes}/${start}/${id}.${format === 'm3u8' ? 'm3u8' : 'ts'}`;
+    }
+
+    async getJSON(url, timeoutMs = 30000) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), timeoutMs);
+      let res, text;
+      try {
+        res = await this.fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': this.userAgent, Accept: 'application/json,*/*' }, redirect: 'follow' });
+        text = await res.text();
+      } catch (e) {
+        throw mapError(e);
+      } finally { clearTimeout(t); }
+      if (res.status === 401 || res.status === 403) throw new XtreamError('invalidCredentials');
+      if (res.status < 200 || res.status >= 300) throw new XtreamError('httpStatus', null, res.status);
+      const trimmed = text.trim();
+      if (!trimmed || trimmed === 'null' || trimmed === 'false') return null;
+      try { return JSON.parse(trimmed); } catch {
+        if (/<html|<!doctype/i.test(trimmed.slice(0, 300))) throw new XtreamError('unsupportedResponse', 'The address responded with a web page, not Xtream Codes data.');
+        throw new XtreamError('unsupportedResponse');
+      }
+    }
+
+    async authenticate() {
+      const data = await this.getJSON(this.apiURL(null), 20000);
+      const acc = parseAccount(data);
+      if (!acc.auth) throw new XtreamError('invalidCredentials');
+      if (acc.status && acc.status.toLowerCase() !== 'active') throw new XtreamError('accountInactive', acc.status);
+      return acc;
+    }
+    async categories(kind) {
+      const action = { live: 'get_live_categories', movie: 'get_vod_categories', series: 'get_series_categories' }[kind];
+      return asList(await this.getJSON(this.apiURL(action))).map(category).filter(Boolean);
+    }
+    async liveStreams() { return asList(await this.getJSON(this.apiURL('get_live_streams'), 120000)).map(liveChannel).filter(Boolean); }
+    async movies() { return asList(await this.getJSON(this.apiURL('get_vod_streams'), 180000)).map(movie).filter(Boolean); }
+    async series() { return asList(await this.getJSON(this.apiURL('get_series'), 180000)).map(series).filter(Boolean); }
+    async movieDetails(id) { return parseVodInfo(await this.getJSON(this.apiURL('get_vod_info', { vod_id: String(id) }))); }
+    async seriesDetails(id) { return parseSeriesInfo(await this.getJSON(this.apiURL('get_series_info', { series_id: String(id) })), id); }
+    async shortEPG(id, limit = 12) {
+      try { return parseEPG(await this.getJSON(this.apiURL('get_short_epg', { stream_id: String(id), limit: String(limit) }))); } catch { return []; }
+    }
+    async fullEPG(id) {
+      try { return parseEPG(await this.getJSON(this.apiURL('get_simple_data_table', { stream_id: String(id) }), 60000)); } catch { return []; }
+    }
+  }
+
+  /** Tries each candidate URL; credential errors stop immediately, transport errors fall through. */
+  async function connect(server, username, password, fetchImpl, userAgent) {
+    const user = String(username || '').trim(), pass = String(password || '').trim();
+    if (!user || !pass) throw new XtreamError('invalidCredentials');
+    const candidates = serverCandidates(server);
+    if (!candidates.length) throw new XtreamError('invalidServerURL');
+    let last = new XtreamError('invalidServerURL');
+    for (const url of candidates) {
+      const creds = { server: url, username: user, password: pass };
+      try {
+        const account = await new XtreamClient(creds, fetchImpl, userAgent).authenticate();
+        return { creds, account };
+      } catch (e) {
+        last = mapError(e);
+        if (!last.isTransport) throw last;
+      }
+    }
+    throw last;
+  }
+
+  /** Fetches the six catalogue endpoints in parallel; failed parts keep previous data. */
+  async function syncLibrary(client, previous, onProgress) {
+    const total = 6;
+    let done = 0;
+    const step = (msg) => { done++; onProgress && onProgress({ done, total, message: msg }); };
+    const attempt = async (fn, label) => {
+      for (let i = 0; i < 2; i++) {
+        try { const r = await fn(); step(`${label} loaded`); return { ok: true, value: r }; } catch (e) {
+          const err = mapError(e);
+          if (i === 0 && err.isTransport) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+          step(`${label} failed`);
+          return { ok: false, error: err };
+        }
+      }
+    };
+    onProgress && onProgress({ done: 0, total, message: 'Connecting…' });
+    const [lc, mc, sc, l, m, s] = await Promise.all([
+      attempt(() => client.categories('live'), 'Live categories'),
+      attempt(() => client.categories('movie'), 'Movie categories'),
+      attempt(() => client.categories('series'), 'Series categories'),
+      attempt(() => client.liveStreams(), 'Live channels'),
+      attempt(() => client.movies(), 'Movies'),
+      attempt(() => client.series(), 'Series'),
+    ]);
+    const all = [lc, mc, sc, l, m, s];
+    if (all.every((r) => !r.ok)) {
+      throw all.map((r) => r.error).find((e) => e.code === 'invalidCredentials') || all[0].error;
+    }
+    const cat = Object.assign({ liveCategories: [], movieCategories: [], seriesCategories: [], live: [], movies: [], series: [] }, previous || {});
+    const warnings = [];
+    const apply = (r, key, label) => { if (r.ok) cat[key] = r.value; else warnings.push(`${label}: ${r.error.message}`); };
+    apply(lc, 'liveCategories', 'Live categories'); apply(mc, 'movieCategories', 'Movie categories'); apply(sc, 'seriesCategories', 'Series categories');
+    apply(l, 'live', 'Live channels'); apply(m, 'movies', 'Movies'); apply(s, 'series', 'Series');
+    cat.syncedAt = Date.now();
+    return { catalog: cat, warnings };
+  }
+
+  function needsRefresh(lastSync, maxAgeHours, now = Date.now()) {
+    if (!lastSync) return true;
+    if (!maxAgeHours) return false;
+    return now - lastSync > maxAgeHours * 3600 * 1000;
+  }
+
+  // ───────────────────────────── Filter ─────────────────────────────
+
+  const DEFAULT_FILTER = Object.freeze({
+    enabled: true,
+    /** 'smart' = language-aware (reads "EN -", "UK|", "ENGLISH …", "GERMANY …" etc.); 'keywords' = plain keyword rule. */
+    mode: 'smart',
+    /** Language/country codes treated as English in smart mode. */
+    languages: ['EN', 'ENG', 'ENGLISH', 'UK', 'US', 'GB', 'IE', 'CA', 'AU', 'NZ', 'ALL'],
+    /** Smart mode: show categories/titles that carry no language label at all (e.g. "NETFLIX MOVIES"). */
+    showUnlabelled: true,
+    /** Live TV: keep every sports channel whatever its language (football is often only on foreign channels). */
+    alwaysShowSports: true,
+    include: ['ALL', 'ENG'], exclude: [], matchMode: 'contains', inheritFromCategory: true, appliesTo: ['live', 'movie', 'series'],
+  });
+
+  // Codes providers put in front of names ("EN - Title", "UK| News", "|DE| Film", "[FR] …", "PT/BR - …").
+  const LANG_CODES = new Set(('en eng english uk us usa gb ie ca au nz all de ger deu at ch fr fra qc be nl it ita es esp spa la lat mx pt br '
+    + 'pl gr cy tr ru ua ar ara ir fa ku kur il he in ind hi pk bn bd cn zh jp ja kr ko ph th vn id my se swe dk dan no nor fi fin is '
+    + 'hu cz sk ro bg al hr rs si mk ba bh cg sr ex exyu yu af afr so ma tn dz eg ng za lt lv ee ge az am uz kz mt ag su bo ve hk pe co cl ec py uy do pr gt hn sv ni pa cu asia arab tamil').split(/\s+/));
+  // Language/country words that mark a category as non-English when it has no code prefix.
+  const FOREIGN_WORDS = ('german germany deutsch deutschland french france francais francaise italy italian italia italiano spain spanish espana espanol '
+    + 'latino latin portugal portuguese portugues brasil brazil polska polish greece greek turkish turkey turksih turkiye russian russia russain '
+    + 'arabic arab arabia mena osn shahid persian farsi kurdish hebrew israel india indian hindi tamil telugu malayalam punjabi bangla pakistan urdu '
+    + 'somalia somali africa african afrikaans philippines filipino pinoy china chinese japan japanese korea korean thai vietnam '
+    + 'nordic svenska svensk sweden swedish dansk danske denmark danish norsk norge norway norwegian suomi suomen finland finnish islands iceland icelandic '
+    + 'netherlands nederland dutch belgium belgie videoland joyn romania romanian bulgaria bulgariya hungary hungarian magyar czech albania albanian '
+    + 'quebec malta maltese croatia serbia bosnia exyu balkan asia asian viaplay afghanistan suriname bolivia venezuela hongkong haiti').split(/\s+/);
+  const ENGLISH_WORDS = ['english', 'british', 'american', 'usa', 'uk'];
+  const NON_LATIN = /[\u0370-\u03ff\u0400-\u04ff\u0590-\u06ff\u0750-\u077f\u0900-\u0dff\u0e00-\u0e7f\u10a0-\u10ff\u3040-\u9fff\uac00-\ud7af]/;
+  const CODE_RE = /^\s*[|[(]?\s*([a-z]{2,6}(?:\/[a-z]{2,4})?)\s*(?:[|\]):\-\u2013])/;
+
+  // Sports channels (any language). Providers sometimes write "SP⚽RTS".
+  const SPORT_RE = /(sports?\b|sp\u26bdrts?|\bsport|football|futbol|futebol|fussball|calcio|soccer|\bbein\b|\bdazn\b|\bespn|eleven sports|eurosport|laliga|premier league|premier sports|supersport|setanta|\btsn\b|sportsnet|deportes|deportiv|sportif|\btnt sports|\bssc\b|alkass|arena sport|match!|movistar (deportes|laliga|liga)|\btudn\b|win sports|\bgol\b|rmc sport|sportklub|ziggo sport|\bmutv\b|bar(c|ç)a tv|real madrid tv|lfc tv|chelsea tv|club tv)/;
+  function isSports(folded) { return !!folded && SPORT_RE.test(folded); }
+
+  /** Leading language code of a folded name, if it is a known code. */
+  const SLASH_CODE_RE = /^\s*([a-z]{2,4}\/[a-z]{2,4})\s/;
+  function leadingCode(folded, accepted) {
+    const m = CODE_RE.exec(folded) || SLASH_CODE_RE.exec(folded);
+    if (!m) return null;
+    const parts = m[1].split('/');
+    return parts.some((p) => LANG_CODES.has(p) || accepted.has(p)) ? m[1] : null;
+  }
+  /** 'en' | 'foreign' | null from language words in a folded category name. */
+  function wordLanguage(folded) {
+    if (!folded) return null;
+    for (const w of ENGLISH_WORDS) if (matchKeyword(folded, w, 'wholeWord')) return 'en';
+    for (const w of FOREIGN_WORDS) if (matchKeyword(folded, w, 'wholeWord')) return 'foreign';
+    return null;
+  }
+
+  var WORD_RE = (function () { try { return new RegExp('[\\p{L}\\p{N}]', 'u'); } catch (e) { return /[A-Za-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/; } })();
+  function isWordChar(c) { return WORD_RE.test(c); }
+  function matchKeyword(text, kw, mode) {
+    if (mode !== 'wholeWord') return text.includes(kw);
+    let from = 0, i;
+    while ((i = text.indexOf(kw, from)) !== -1) {
+      const before = i === 0 || !isWordChar(text[i - 1]);
+      const afterIdx = i + kw.length;
+      const after = afterIdx >= text.length || !isWordChar(text[afterIdx]);
+      if (before && after) return true;
+      from = i + 1;
+    }
+    return false;
+  }
+
+  class ContentFilter {
+    constructor(settings) {
+      this.s = Object.assign({}, DEFAULT_FILTER, settings || {});
+      const prep = (a) => [...new Set((a || []).map((k) => fold(String(k).trim())).filter(Boolean))];
+      this.include = prep(this.s.include);
+      this.languages = new Set(prep(this.s.languages || DEFAULT_FILTER.languages));
+      this.exclude = prep(this.s.exclude);
+      this.applies = new Set(this.s.appliesTo || []);
+    }
+    any(text, list) { for (const k of list) if (matchKeyword(text, k, this.s.matchMode)) return true; return false; }
+    /** verdicts: shown | shownByOverride | hiddenNoMarker | hiddenExcluded | hiddenByOverride */
+    verdictFolded(name, cat, kind, override, categoryOverride) {
+      if (override === 'show') return 'shownByOverride';
+      if (override === 'hide') return 'hiddenByOverride';
+      if (categoryOverride === 'show') return 'shownByOverride';
+      if (categoryOverride === 'hide') return 'hiddenByOverride';
+      if (this.exclude.length && (this.any(name, this.exclude) || (cat && this.any(cat, this.exclude)))) return 'hiddenExcluded';
+      if (!this.s.enabled || !this.applies.has(kind)) return 'shown';
+      if (kind === 'live' && this.s.alwaysShowSports !== false && (isSports(name) || isSports(cat))) return 'shown';
+      if (this.s.mode !== 'keywords') return this.smart(name, cat);
+      if (!this.include.length) return 'shown';
+      if (this.any(name, this.include)) return 'shown';
+      if (this.s.inheritFromCategory && cat && this.any(cat, this.include)) return 'shown';
+      return 'hiddenNoMarker';
+    }
+    /** Language-aware rule: title code → category code → category language words → script → unlabelled. */
+    smart(name, cat) {
+      const ok = (code) => code.split('/').some((p) => this.languages.has(p));
+      const nc = leadingCode(name, this.languages);
+      if (nc) return ok(nc) ? 'shown' : 'hiddenLanguage';
+      const cc = cat ? leadingCode(cat, this.languages) : null;
+      if (cc) return ok(cc) ? 'shown' : 'hiddenLanguage';
+      const wl = wordLanguage(cat);
+      if (wl) return wl === 'en' ? 'shown' : 'hiddenLanguage';
+      if (NON_LATIN.test(cat || '') || NON_LATIN.test(name)) return 'hiddenLanguage';
+      return this.s.showUnlabelled ? 'shown' : 'hiddenNoMarker';
+    }
+    verdict(name, categoryName, kind, override, categoryOverride) { return this.verdictFolded(fold(name), categoryName ? fold(categoryName) : null, kind, override, categoryOverride); }
+  }
+  const isShown = (v) => v === 'shown' || v === 'shownByOverride';
+  const VERDICT_TEXT = {
+    shown: 'Matches your language filter', shownByOverride: 'Always shown (your choice)', hiddenNoMarker: 'Hidden: no accepted language marker',
+    hiddenLanguage: 'Hidden: labelled as another language',
+    hiddenExcluded: 'Hidden: matches an excluded keyword', hiddenByOverride: 'Hidden (your choice)',
+  };
+
+  // ───────────────────────────── Library sections ─────────────────────────────
+
+  /**
+   * Builds a filtered, de-duplicated, indexed view of one content type.
+   * @param opts {filter, overrides: {id: 'show'|'hide'}, includeHidden, lockedCategoryIds:Set, includeLocked}
+   */
+  function buildSection(kind, rawItems, rawCategories, opts) {
+    const filter = opts.filter, overrides = opts.overrides || {}, catOverrides = opts.categoryOverrides || {};
+    const locked = opts.lockedCategoryIds || new Set();
+    const catNames = new Map(), catFolded = new Map();
+    for (const c of rawCategories || []) if (!catNames.has(c.id)) { catNames.set(c.id, c.name); catFolded.set(c.id, fold(c.name)); }
+    const seen = new Set(), items = [], byId = new Map(), byCategory = new Map(), seenInCat = new Map(), hidden = new Set(), verdicts = new Map(), keys = [];
+    for (const it of rawItems || []) {
+      const catId = it.categoryId || '_uncategorised';
+      if (!opts.includeLocked && locked.has(catId)) continue;
+      let v = verdicts.get(it.id);
+      const nameFolded = fold(it.name);
+      if (!v) { v = filter.verdictFolded(nameFolded, catFolded.get(catId) || null, kind, overrides[it.id], catOverrides[catId]); verdicts.set(it.id, v); }
+      if (!isShown(v)) { hidden.add(it.id); if (!opts.includeHidden) continue; }
+      let s = seenInCat.get(catId); if (!s) { s = new Set(); seenInCat.set(catId, s); }
+      if (!s.has(it.id)) { s.add(it.id); if (!byCategory.has(catId)) byCategory.set(catId, []); byCategory.get(catId).push(it); }
+      if (!seen.has(it.id)) { seen.add(it.id); items.push(it); byId.set(it.id, it); keys.push(nameFolded); }
+    }
+    const categories = [], listed = new Set();
+    for (const c of rawCategories || []) {
+      if (listed.has(c.id)) continue;
+      listed.add(c.id);
+      const list = byCategory.get(c.id);
+      if (!list || !list.length) continue;
+      categories.push({ id: c.id, name: c.name, count: list.length, isHidden: !list.some((x) => !hidden.has(x.id)) });
+    }
+    for (const id of [...byCategory.keys()].filter((k) => !listed.has(k)).sort()) {
+      const list = byCategory.get(id);
+      categories.push({ id, name: id === '_uncategorised' ? 'Uncategorised' : 'Other', count: list.length, isHidden: !list.some((x) => !hidden.has(x.id)) });
+    }
+    return {
+      kind, items, byId, byCategory, categories, hiddenIds: hidden, hiddenCount: hidden.size, verdicts, keys, catNames,
+      categoryName(item) { return item && item.categoryId ? catNames.get(item.categoryId) || null : null; },
+      inCategory(id) { return id ? byCategory.get(id) || [] : items; },
+      get(id) { return byId.get(Number(id)) || byId.get(id) || null; },
+      search(q, limit = 200) { return searchSection(this, q, limit); },
+      recentlyAdded(limit = 30) { return recentlyAdded(this, limit); },
+    };
+  }
+
+  function searchSection(section, query, limit) {
+    const terms = fold(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return [];
+    const joined = terms.join(' ');
+    const exact = [], prefix = [], other = [];
+    for (let i = 0; i < section.keys.length; i++) {
+      const k = section.keys[i];
+      let ok = true;
+      for (const t of terms) if (!k.includes(t)) { ok = false; break; }
+      if (!ok) continue;
+      const it = section.items[i];
+      if (section.hiddenIds.has(it.id)) continue;
+      if (k === joined) exact.push(it);
+      else if (k.startsWith(terms[0]) || k.includes('| ' + terms[0]) || k.includes('- ' + terms[0]) || k.includes(': ' + terms[0])) prefix.push(it);
+      else other.push(it);
+      if (exact.length + prefix.length >= limit) break;
+    }
+    return exact.concat(prefix, other).slice(0, limit);
+  }
+
+  function recentlyAdded(section, limit) {
+    const dated = section.items.filter((x) => (x.added || 0) > 0 && !section.hiddenIds.has(x.id));
+    if (dated.length < 2 || new Set(dated.slice(0, 500).map((x) => x.added)).size < 2) return [];
+    return dated.slice().sort((a, b) => b.added - a.added).slice(0, limit);
+  }
+
+  // ───────────────────────────── User library ─────────────────────────────
+
+  const Resume = { minPosition: 30, completion: 0.95, tail: 120, saveIntervalMs: 10000 };
+  function isCompleted(pos, dur) { return dur > 0 && (pos / dur >= Resume.completion || (dur > 600 && dur - pos <= Resume.tail)); }
+  function resumePosition(rec) {
+    if (!rec || rec.completed || !(rec.position >= Resume.minPosition)) return null;
+    if (rec.duration > 0 && isCompleted(rec.position, rec.duration)) return null;
+    return rec.position;
+  }
+  const refKey = (kind, id) => `${kind}:${id}`;
+
+  function emptyLibrary() { return { favourites: [], history: [], overrides: {}, lastEpisodeBySeries: {} }; }
+
+  const Library = {
+    normalize(lib) { return Object.assign(emptyLibrary(), lib || {}); },
+    isFavourite(lib, kind, id) { return lib.favourites.some((f) => f.kind === kind && String(f.id) === String(id)); },
+    toggleFavourite(lib, kind, id, name, artwork) {
+      const on = !Library.isFavourite(lib, kind, id);
+      lib.favourites = lib.favourites.filter((f) => !(f.kind === kind && String(f.id) === String(id)));
+      if (on) lib.favourites.unshift({ kind, id: String(id), name, artwork: artwork || null, addedAt: Date.now() });
+      return on;
+    },
+    favourites(lib, kind) { return lib.favourites.filter((f) => f.kind === kind); },
+    record(lib, kind, id) { return lib.history.find((r) => r.kind === kind && String(r.id) === String(id)) || null; },
+    upsert(lib, rec) {
+      const r = Object.assign({}, rec, { id: String(rec.id), updatedAt: Date.now() });
+      if (r.duration > 0) r.completed = isCompleted(r.position || 0, r.duration);
+      lib.history = lib.history.filter((x) => !(x.kind === r.kind && x.id === r.id));
+      lib.history.unshift(r);
+      if (lib.history.length > 500) lib.history.length = 500;
+      if (r.kind === 'episode' && r.seriesId != null) lib.lastEpisodeBySeries[String(r.seriesId)] = r.id;
+      return r;
+    },
+    remove(lib, kind, id) { lib.history = lib.history.filter((x) => !(x.kind === kind && x.id === String(id))); },
+    continueWatching(lib, limit = 20) {
+      const seenSeries = new Set(), out = [];
+      for (const r of lib.history) {
+        if (r.kind !== 'movie' && r.kind !== 'episode') continue;
+        if (r.seriesId != null) { if (seenSeries.has(r.seriesId)) continue; seenSeries.add(r.seriesId); }
+        if (resumePosition(r) !== null) out.push(r);
+        if (out.length >= limit) break;
+      }
+      return out;
+    },
+    recent(lib, kind, limit = 20) { return lib.history.filter((r) => r.kind === kind).slice(0, limit); },
+    overridesFor(lib, kind) {
+      const out = {}, p = kind + ':';
+      for (const k of Object.keys(lib.overrides)) if (k.startsWith(p)) out[k.slice(p.length)] = lib.overrides[k];
+      return out;
+    },
+    setOverride(lib, kind, id, value) { const k = refKey(kind, id); if (value) lib.overrides[k] = value; else delete lib.overrides[k]; },
+    categoryOverridesFor(lib, kind) {
+      const out = {}, p = `cat:${kind}:`;
+      for (const k of Object.keys(lib.overrides)) if (k.startsWith(p)) out[k.slice(p.length)] = lib.overrides[k];
+      return out;
+    },
+    setCategoryOverride(lib, kind, catId, value) { const k = `cat:${kind}:${catId}`; if (value) lib.overrides[k] = value; else delete lib.overrides[k]; },
+  };
+
+  const Episodes = {
+    next(details, ep) { const i = details.episodes.findIndex((e) => e.id === ep.id); return i >= 0 && i + 1 < details.episodes.length ? details.episodes[i + 1] : null; },
+    previous(details, ep) { const i = details.episodes.findIndex((e) => e.id === ep.id); return i > 0 ? details.episodes[i - 1] : null; },
+    suggested(details, lib) {
+      const lastId = lib.lastEpisodeBySeries[String(details.seriesId)];
+      const ep = lastId && details.episodes.find((e) => e.id === lastId);
+      if (ep) {
+        const rec = Library.record(lib, 'episode', ep.id);
+        if (rec && rec.completed) return Episodes.next(details, ep) || ep;
+        return ep;
+      }
+      return details.episodes[0] || null;
+    },
+  };
+
+  /** What the live player may offer. Standard live streams cannot pause or seek. */
+  function liveCapabilities(channel, playingCatchup, seekableWindow) {
+    if (playingCatchup) return { canPause: true, canSeek: true, hasCatchup: true, isCatchup: true, reason: null };
+    const dvr = seekableWindow >= 60;
+    return {
+      canPause: dvr, canSeek: dvr, hasCatchup: !!(channel && channel.hasArchive && channel.archiveDays > 0), isCatchup: false,
+      reason: dvr ? null : 'This live stream doesn\'t support pausing or rewinding.',
+    };
+  }
+
+  // ───────────────────────────── TV guide (XMLTV) & match finder ─────────────────────────────
+
+  function xmlText(s) {
+    return String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&').trim();
+  }
+  function xmltvTime(v) {
+    const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?/.exec(v || '');
+    if (!m) return null;
+    let t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+    if (m[7]) { const sign = m[7][0] === '-' ? -1 : 1; t -= sign * (+m[7].slice(1, 3) * 60 + +m[7].slice(3, 5)) * 60000; }
+    return t;
+  }
+  /**
+   * Parses an XMLTV document into a compact guide: { channels: [epgId], progs: [[start, stop, channelIndex, title, desc]] }.
+   * Keeps programmes that end after `fromTime` (default: 2 days ago).
+   */
+  function parseXMLTV(xml, fromTime) {
+    const from = fromTime == null ? Date.now() - 2 * 86400000 : fromTime;
+    const chIndex = new Map(), channels = [], progs = [];
+    const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
+    let m;
+    while ((m = re.exec(xml))) {
+      const attrs = m[1];
+      const start = xmltvTime((/start="([^"]+)"/.exec(attrs) || [])[1]);
+      const stop = xmltvTime((/stop="([^"]+)"/.exec(attrs) || [])[1]);
+      const ch = ((/channel="([^"]+)"/.exec(attrs) || [])[1] || '').toLowerCase();
+      if (!start || !stop || !ch || stop < from) continue;
+      const title = xmlText((/<title[^>]*>([\s\S]*?)<\/title>/.exec(m[2]) || [])[1]);
+      if (!title) continue;
+      const desc = xmlText((/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(m[2]) || [])[1]).slice(0, 240);
+      let ci = chIndex.get(ch);
+      if (ci === undefined) { ci = channels.length; channels.push(ch); chIndex.set(ch, ci); }
+      progs.push([start, stop, ci, title, desc]);
+    }
+    return { channels, progs, fetchedAt: Date.now() };
+  }
+
+  /** Common club nicknames so "Barcelona" also finds "Barça", "Man Utd" finds "Manchester United", etc. */
+  const TEAM_ALIASES = [
+    ['barcelona', 'barca', 'fc barcelona'], ['real madrid', 'r madrid', 'real m'], ['atletico madrid', 'atletico de madrid', 'atleti', 'atl madrid', 'at madrid'],
+    ['manchester united', 'man utd', 'man united', 'man u'], ['manchester city', 'man city'], ['tottenham', 'spurs', 'tottenham hotspur'],
+    ['wolverhampton', 'wolves'], ['newcastle', 'newcastle united'], ['west ham', 'west ham united'], ['nottingham forest', "nott'm forest", 'forest'],
+    ['brighton', 'brighton & hove albion', 'brighton and hove albion'], ['psg', 'paris saint-germain', 'paris sg', 'paris saint germain'],
+    ['bayern', 'bayern munich', 'bayern munchen', 'fc bayern'], ['inter', 'inter milan', 'internazionale'], ['ac milan', 'milan'], ['juventus', 'juve'],
+    ['borussia dortmund', 'dortmund', 'bvb'], ['celtic', 'celtic fc'], ['rangers', 'rangers fc'], ['sporting', 'sporting cp', 'sporting lisbon'],
+    ['benfica', 'sl benfica'], ['porto', 'fc porto'], ['ajax', 'afc ajax'], ['napoli', 'ssc napoli'], ['leverkusen', 'bayer leverkusen'],
+  ];
+  function expandQuery(q) {
+    const f = fold(q).trim().replace(/\s+/g, ' ');
+    if (!f) return [];
+    const set = new Set([f]);
+    for (const group of TEAM_ALIASES) if (group.includes(f)) group.forEach((x) => set.add(x));
+    return [...set];
+  }
+  const MATCH_RE = /\s(vs?\.?|v\.?|x|-|–|—|@)\s/i;
+  const canonicalTeam = (name) => {
+    const f = fold(name).replace(/^(live|en directo|en vivo|direct|live:)\s*[:-]?\s*/, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(fc|cf|afc|sc|ssc|cd|ud|rcd)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    for (const g of TEAM_ALIASES) if (g.some((a) => a.replace(/[^a-z0-9 ]+/g, ' ') === f)) return g[0];
+    return f;
+  };
+  /** "Barça - Atlético de Madrid" and "Barcelona vs Atletico Madrid - LaLiga" → same key. */
+  function matchupKey(title) {
+    const m = MATCH_RE.exec(title);
+    if (!m) return null;
+    const left = title.slice(0, m.index).split(/[:|]/).pop();
+    const right = title.slice(m.index + m[0].length).split(/\s[-–—|(]\s?|,|:/)[0];
+    const a = canonicalTeam(left), b = canonicalTeam(right);
+    if (!a || !b) return null;
+    return [a, b].sort().join(' v ');
+  }
+
+  /**
+   * Search the guide for a team/competition. Returns events grouped by (title, start) with the guide channel ids airing them.
+   * @param opts {matchesOnly=true, from=now-3h, to=now+8d, limit=200}
+   */
+  function searchGuide(guide, query, opts = {}) {
+    if (!guide || !guide.progs) return [];
+    const alts = expandQuery(query);
+    if (!alts.length) return [];
+    const now = opts.now || Date.now();
+    const from = opts.from != null ? opts.from : now - 3 * 3600000;
+    const to = opts.to != null ? opts.to : now + 8 * 86400000;
+    const matchesOnly = opts.matchesOnly !== false;
+    const wordHit = (text, a) => text.includes(a) && matchKeyword(text, a, 'wholeWord');
+    if (!guide._index) {
+      // Folded titles/descriptions, built once per guide (non-enumerable so it is never saved to disk).
+      Object.defineProperty(guide, '_index', { value: { t: guide.progs.map((p) => fold(p[3])), d: guide.progs.map((p) => fold(p[4])) }, enumerable: false });
+    }
+    const groups = new Map();
+    for (let i = 0; i < guide.progs.length; i++) {
+      const p = guide.progs[i];
+      if (p[1] < from || p[0] > to) continue;
+      const ft = guide._index.t[i];
+      let hit = alts.some((a) => wordHit(ft, a));
+      let inDesc = false;
+      if (!hit && p[4]) { const fd = guide._index.d[i]; hit = alts.some((a) => wordHit(fd, a)); inDesc = hit; }
+      if (!hit) continue;
+      if (matchesOnly && !MATCH_RE.test(p[3]) && !(inDesc && MATCH_RE.test(p[4]))) continue;
+      const mk = matchupKey(p[3]);
+      const key = mk ? `${mk}|${Math.round(p[0] / 1800000)}` : fold(p[3]).replace(/[^a-z0-9]+/g, ' ').trim() + '|' + Math.round(p[0] / 300000);
+      let g = groups.get(key);
+      if (!g) { g = { title: p[3], desc: p[4], start: p[0], stop: p[1], channels: [] }; groups.set(key, g); }
+      else if (p[3].length > g.title.length && !/^live\b/i.test(p[3])) g.title = p[3];
+      const ch = guide.channels[p[2]];
+      if (!g.channels.includes(ch)) g.channels.push(ch);
+      if (!g.desc && p[4]) g.desc = p[4];
+    }
+    return [...groups.values()].sort((a, b) => a.start - b.start).slice(0, opts.limit || 200);
+  }
+
+  // ───────────────────────────── Redaction ─────────────────────────────
+
+  function redact(text, secrets) {
+    let out = String(text);
+    for (const s of secrets || []) {
+      if (!s || s.length < 3) continue;
+      out = out.split(s).join('•••');
+      const e = encodeURIComponent(s);
+      if (e !== s) out = out.split(e).join('•••');
+    }
+    out = out.replace(/(username|password)=[^&\s"']*/gi, (m, k) => `${k}=•••`);
+    out = out.replace(/\/(live|movie|series|timeshift)\/[^/\s]+\/[^/\s]+\//gi, '/$1/•••/•••/');
+    return out;
+  }
+
+  return {
+    // helpers
+    fold, b64, asList, str, int, num, bool,
+    // errors & client
+    XtreamError, mapError, serverCandidates, XtreamClient, connect, syncLibrary, needsRefresh,
+    parseAccount, parseEPG, parseSeriesInfo, parseVodInfo, playableSeasons,
+    normalize: { category, liveChannel, movie, series, episode },
+    // filter & sections
+    DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
+    // user library
+    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities,
+    redact, isSports, parseXMLTV, searchGuide, expandQuery,
+  };
+});
