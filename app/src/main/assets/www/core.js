@@ -674,6 +674,85 @@
     };
   }
 
+  // ───────────────────────────── Live TV grouping (tabs → sub-categories → channels) ─────────────────────────────
+
+  var LIVE_GROUPS = [
+    ['sports', 'Sports', /sport|sp⚽rt|football|futbol|futebol|soccer|calcio|\bppv\b|\bufc\b|\bwwe\b|boxing|racing|\bf1\b|formula|golf|tennis|cricket|rugby|\bnba\b|\bnfl\b|\bnhl\b|\bmlb\b|\bepl\b|laliga|premier league|\bbein\b|\bdazn\b|\bespn|eurosport|deportes|\bevents?\b/],
+    ['news', 'News', /news|nachrichten|noticias|\binfo\b|actualit|journal/],
+    ['kids', 'Kids', /kids|child|cartoon|kinder|enfant|junior|\bnick|toon/],
+    ['movies', 'Movies', /movie|cinema|\bfilm|kino|\bcine|box ?office|24\/7|premiere/],
+    ['docs', 'Documentaries', /docu|discovery|nat ?geo|history|science|nature|animal/],
+    ['music', 'Music', /music|musik|radio|\bmtv\b|concert/],
+    ['ent', 'Entertainment', null],
+  ];
+  var SPORT_BRANDS = [
+    ['sky', 'Sky Sports', /sky ?sp\w*rt/], ['tnt', 'TNT Sports', /tnt ?sp\w*rt|bt ?sp\w*rt/], ['premier', 'Premier Sports', /premier ?sp\w*rt/],
+    ['dazn', 'DAZN', /\bdazn\b/], ['bein', 'beIN Sports', /\bbein\b/], ['espn', 'ESPN', /\bespn/], ['euro', 'Eurosport', /eurosport/],
+    ['laliga', 'LaLiga', /laliga|la liga/], ['prime', 'Prime Video', /\bprime\b|amazon/], ['viaplay', 'Viaplay', /viaplay/],
+    ['supersport', 'SuperSport', /supersport/], ['ppv', 'PPV & events', /\bppv\b|\bevents?\b/],
+    ['clubs', 'Club channels', /\bmutv\b|lfc ?tv|chelsea ?tv|bar(c|ç)a ?tv|real madrid ?tv|club ?tv/],
+  ];
+  var sportFold = function (s) { return fold(s).replace(/⚽/g, 'o'); };
+  function classifyLiveCategory(name) {
+    var f = sportFold(name);
+    for (var i = 0; i < LIVE_GROUPS.length - 1; i++) if (LIVE_GROUPS[i][2].test(f)) return LIVE_GROUPS[i][0];
+    return 'ent';
+  }
+  /** "UK| SPORTS ᴴᴰ" → { code: "UK", title: "Sports HD" } */
+  function splitCategoryName(name) {
+    var n = String(name || '').normalize('NFKC');
+    var m = /^\s*[|[(]?\s*([A-Za-z]{2,6}(?:\/[A-Za-z]{2,4})?)\s*[|\]):\-–]\s*/.exec(n);
+    var code = m && (LANG_CODES.has(m[1].toLowerCase().split('/')[0]) || m[1].length <= 3) ? m[1].toUpperCase() : null;
+    var rest = code ? n.slice(m[0].length) : n;
+    rest = rest.replace(/\s+/g, ' ').trim();
+    var title = rest.toLowerCase().replace(/(^|[\s(/&+-])([a-z])/g, function (_, a, b) { return a + b.toUpperCase(); })
+      .replace(/\b(Uk|Us|Hd|Fhd|Uhd|Sd|Ppv|Tv|Bbc|Itv|Bt|Tnt|Espn|Nba|Nfl|Nhl|Mlb|Ufc|Wwe|Epl|Mutv|Lfc|Dazn|F1|4k|8k|Raw|Vip|Hevc|Fps|Bein|Ssc|Mbc|Osn|Rtl|Zdf|Ard|Rai)\b/g, function (w) { return w === 'Bein' ? 'beIN' : w.toUpperCase(); });
+    return { code: code, title: title || n.trim() };
+  }
+  /**
+   * Builds Live TV tabs from a built section:
+   *   [{ id, title, subs: [{ id, title, code, channels? | catId }] }]
+   * Sports also gets broadcaster sub-groups (Sky Sports, TNT, beIN…) gathered across every category.
+   * Sub-categories in your languages come first.
+   */
+  function liveGroups(section, languages) {
+    var accepted = new Set((languages || []).map(function (x) { return String(x).toUpperCase(); }));
+    var byGroup = {};
+    LIVE_GROUPS.forEach(function (g) { byGroup[g[0]] = []; });
+    var catGroup = {};
+    section.categories.forEach(function (c, i) {
+      var g = classifyLiveCategory(c.name);
+      catGroup[c.id] = g;
+      var parts = splitCategoryName(c.name);
+      byGroup[g].push({ id: 'c:' + c.id, catId: c.id, title: parts.title, code: parts.code, count: c.count, order: i, en: !parts.code || accepted.has(parts.code) });
+    });
+    var groups = [];
+    LIVE_GROUPS.forEach(function (g) {
+      var subs = byGroup[g[0]].sort(function (a, b) { return (a.en === b.en ? 0 : a.en ? -1 : 1) || a.order - b.order; });
+      if (g[0] === 'sports') {
+        var brands = SPORT_BRANDS.map(function (b) { return { id: 'b:' + b[0], title: b[1], re: b[2], channels: [] }; });
+        section.items.forEach(function (ch) {
+          var f = sportFold(ch.name);
+          var isSport = catGroup[ch.categoryId] === 'sports' || SPORT_RE.test(f);
+          if (!isSport) return;
+          for (var i = 0; i < brands.length; i++) if (brands[i].re.test(f)) { brands[i].channels.push(ch); break; }
+        });
+        var langRank = function (ch) {
+          var m = /^\s*[|[(]?\s*([A-Za-z]{2,6})\s*[|:\])-]/.exec(ch.name);
+          return m && accepted.has(m[1].toUpperCase()) ? 0 : m ? 1 : 0;
+        };
+        brands = brands.filter(function (b) { return b.channels.length; }).map(function (b) {
+          b.channels.sort(function (x, y) { return langRank(x) - langRank(y) || (x.number || 0) - (y.number || 0); });
+          b.count = b.channels.length; delete b.re; b.brand = true;
+          return b;
+        });
+        subs = brands.concat(subs);
+      }
+      if (subs.length) groups.push({ id: g[0], title: g[1], subs: subs });
+    });
+    return groups;
+  }
+
   // ───────────────────────────── TV guide (XMLTV) & match finder ─────────────────────────────
 
   function xmlText(s) {
@@ -813,5 +892,6 @@
     // user library
     Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities,
     redact, isSports, parseXMLTV, searchGuide, expandQuery,
+    liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };
 });

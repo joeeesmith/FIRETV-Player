@@ -30,6 +30,53 @@ object Guide {
     ) {
         val foldedTitle: Array<String> by lazy { Array(title.size) { fold(title[it]) } }
         val size get() = start.size
+        /** Channel id → programme indices sorted by start time (built once, used by the TV guide). */
+        val byChannel: Map<String, IntArray> by lazy {
+            val lists = HashMap<Int, ArrayList<Int>>()
+            for (i in 0 until size) lists.getOrPut(ch[i]) { ArrayList() }.add(i)
+            val out = HashMap<String, IntArray>(lists.size * 2)
+            for ((c, l) in lists) out[channels[c]] = l.sortedBy { start[it] }.toIntArray()
+            out
+        }
+    }
+
+    @Volatile private var loading = false
+
+    /** Guide data if it's already in memory; otherwise starts loading it in the background and returns null. */
+    fun peek(ctx: Context, creds: Creds?): Data? {
+        val d = data
+        if (d != null) {
+            if (System.currentTimeMillis() - d.fetchedAt > MAX_AGE) prewarm(ctx, creds)
+            return d
+        }
+        prewarm(ctx, creds)
+        return null
+    }
+
+    fun prewarm(ctx: Context, creds: Creds?) {
+        if (creds == null || loading) return
+        loading = true
+        Thread {
+            try { get(ctx, creds, false); data?.byChannel } catch (e: Exception) { } finally { loading = false }
+        }.apply { priority = Thread.MIN_PRIORITY + 1 }.start()
+    }
+
+    /** Programmes for several channels between [from, to]: { epgId: [[start, stop, title], …] }. */
+    fun schedules(d: Data, ids: List<String>, from: Long, to: Long, perChannel: Int): JSONObject {
+        val out = JSONObject()
+        val idx = d.byChannel
+        for (raw in ids) {
+            val id = raw.lowercase()
+            val list = idx[id] ?: continue
+            val arr = JSONArray()
+            for (i in list) {
+                if (d.stop[i] <= from) continue
+                if (d.start[i] > to || arr.length() >= perChannel) break
+                arr.put(JSONArray().put(d.start[i]).put(d.stop[i]).put(d.title[i]))
+            }
+            out.put(id, arr)
+        }
+        return out
     }
 
     fun fold(s: String): String =
@@ -79,7 +126,7 @@ object Guide {
         val conn = Xtream.open(Xtream.xmltvUrl(creds), 20000, 120000)
         if (conn.responseCode !in 200..299) throw XtreamException("httpStatus", "The TV guide couldn't be downloaded (HTTP ${conn.responseCode}).")
         val now = System.currentTimeMillis()
-        val from = now - 3 * 3600_000L
+        val from = now - 7 * 86400_000L
         val to = now + 8 * 86400_000L
         val chIndex = HashMap<String, Int>()
         val channels = ArrayList<String>()

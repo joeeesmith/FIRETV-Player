@@ -92,6 +92,7 @@ class Bridge(private val act: MainActivity) {
         val path = u.path ?: return null
         return when {
             path.startsWith("/x/") -> api(path.removePrefix("/x/"), u)
+            path == "/guide/channels" -> guideChannels(u)
             path == "/guide/search" -> guideSearch(u)
             path == "/guide/refresh" -> guideRefresh()
             path == "/guide/status" -> json(200, Guide.status()?.toString() ?: "null")
@@ -141,6 +142,20 @@ class Bridge(private val act: MainActivity) {
             json(200, JSONObject().put("fetchedAt", d.fetchedAt).put("results", res).toString())
         } catch (e: Throwable) { err(e) }
     }
+
+    /** Instant TV-guide data for the channels on screen; never blocks on a download. */
+    private fun guideChannels(u: Uri): WebResourceResponse {
+        val d = Guide.peek(act, creds()) ?: return json(200, "{\"ready\":false}")
+        val now = System.currentTimeMillis()
+        val ids = (u.getQueryParameter("ids") ?: "").split(',').filter { it.isNotBlank() }.take(80)
+        val from = u.getQueryParameter("from")?.toLongOrNull() ?: now
+        val to = u.getQueryParameter("to")?.toLongOrNull() ?: (now + 24 * 3600_000L)
+        val per = u.getQueryParameter("n")?.toIntOrNull() ?: 8
+        return json(200, JSONObject().put("ready", true).put("fetchedAt", d.fetchedAt).put("channels", Guide.schedules(d, ids, from, to, per)).toString())
+    }
+
+    /** Called once the UI is up: start loading the guide in the background so it's ready when needed. */
+    @JavascriptInterface fun warmGuide() { Guide.prewarm(act, creds()) }
 
     private fun guideRefresh(): WebResourceResponse {
         val c = creds() ?: return err(XtreamException("invalidCredentials", "Not signed in"))

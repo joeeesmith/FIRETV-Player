@@ -6,7 +6,10 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -26,7 +29,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -94,13 +100,21 @@ class PlayerActivity : Activity() {
         countdownSecs = p.optInt("countdown", 10)
         buildUi()
 
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12000).setReadTimeoutMs(20000)
+        keepNetworkAwake()
+        // One pooled HTTP client: connections are kept alive and reused, so segments and channel
+        // changes don't pay for a new connection each time.
+        val client = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true).followRedirects(true).followSslRedirects(true)
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .build()
+        val http = OkHttpDataSource.Factory(client).setUserAgent(USER_AGENT)
         val load = DefaultLoadControl.Builder()
-            // Start quickly: 1 s of media is enough to begin; keep a healthy buffer after that.
-            .setBufferDurationsMs(15000, 50000, 1000, 2500)
+            // Start fast (1.5 s), then build a deep buffer (up to 2 minutes) so Wi-Fi dips don't show.
+            // After a stall, wait for 4 s of media before resuming so it doesn't stutter repeatedly.
+            .setBufferDurationsMs(if (kind == "live") 20000 else 30000, 120000, 1500, 4000)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(if (kind == "live") 0 else 15000, false)
             .build()
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers)
@@ -110,6 +124,40 @@ class PlayerActivity : Activity() {
         view.player = player
         player.addListener(listener)
         playCurrent(p.optDouble("startAt", 0.0))
+    }
+
+    // ───────── Network: keep Wi-Fi at full performance while watching ─────────
+
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    @Suppress("DEPRECATION")
+    private fun keepNetworkAwake() {
+        try {
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifiLock = wm.createWifiLock(mode, "iptvplayer:playback").apply { setReferenceCounted(false); acquire() }
+        } catch (e: Exception) { }
+        try {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iptvplayer:playback").apply { setReferenceCounted(false); acquire(6 * 3600_000L) }
+        } catch (e: Exception) { }
+    }
+
+    private fun releaseNetwork() {
+        try { wifiLock?.release() } catch (e: Exception) { }
+        try { wakeLock?.release() } catch (e: Exception) { }
+    }
+
+    /** If a stream sits buffering too long without an error (common with IPTV servers), reconnect. */
+    private val stallCheck = Runnable {
+        if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+            if (retries < 6) {
+                retries++
+                setStatus("Reconnecting… (attempt $retries)", true)
+                playCurrent(if (seekable) player.currentPosition / 1000.0 else 0.0, usingFallback)
+            }
+        }
     }
 
     // ───────── UI ─────────
@@ -230,7 +278,10 @@ class PlayerActivity : Activity() {
         showInfo(if (isLive) 3500 else 4000)
         setStatus(null, true)
         val url = urlFor(it, fallback) ?: run { setStatus("You're signed out. Go back and sign in again.", false); return }
-        player.setMediaItem(MediaItem.fromUri(url))
+        val item = MediaItem.Builder().setUri(url)
+        if (isLive) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(8000).setMaxPlaybackSpeed(1.02f).build())
+        ui.removeCallbacks(stallCheck)
+        player.setMediaItem(item.build())
         player.prepare()
         if (startAtSec > 0) player.seekTo((startAtSec * 1000).toLong())
         player.playWhenReady = true
@@ -257,8 +308,12 @@ class PlayerActivity : Activity() {
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             when (state) {
-                Player.STATE_BUFFERING -> setStatus(if (retries > 0) "Reconnecting…" else null, true)
-                Player.STATE_READY -> { retries = 0; setStatus(null, false) }
+                Player.STATE_BUFFERING -> {
+                    setStatus(if (retries > 0) "Reconnecting…" else null, true)
+                    ui.removeCallbacks(stallCheck)
+                    ui.postDelayed(stallCheck, if (isLive) 10000L else 20000L)
+                }
+                Player.STATE_READY -> { retries = 0; ui.removeCallbacks(stallCheck); setStatus(null, false) }
                 Player.STATE_ENDED -> onEnded()
                 else -> {}
             }
@@ -416,6 +471,7 @@ class PlayerActivity : Activity() {
 
     override fun onStop() { super.onStop(); if (!isFinishing) player.pause() }
     override fun onDestroy() {
+        releaseNetwork()
         ui.removeCallbacksAndMessages(null)
         io.shutdownNow()
         player.release()
