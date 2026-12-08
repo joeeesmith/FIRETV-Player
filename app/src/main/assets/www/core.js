@@ -800,7 +800,7 @@
     ['brighton', 'brighton & hove albion', 'brighton and hove albion'], ['psg', 'paris saint-germain', 'paris sg', 'paris saint germain'],
     ['bayern', 'bayern munich', 'bayern munchen', 'fc bayern'], ['inter', 'inter milan', 'internazionale'], ['ac milan', 'milan'], ['juventus', 'juve'],
     ['borussia dortmund', 'dortmund', 'bvb'], ['celtic', 'celtic fc'], ['rangers', 'rangers fc'], ['sporting', 'sporting cp', 'sporting lisbon'],
-    ['benfica', 'sl benfica'], ['porto', 'fc porto'], ['ajax', 'afc ajax'], ['napoli', 'ssc napoli'], ['leverkusen', 'bayer leverkusen'],
+    ['benfica', 'sl benfica'], ['porto', 'fc porto'], ['ajax', 'afc ajax'], ['napoli', 'ssc napoli'], ['leverkusen', 'bayer leverkusen'], ['southampton', 'saints', 'southampton fc'],
   ];
   function expandQuery(q) {
     const f = fold(q).trim().replace(/\s+/g, ' ');
@@ -865,6 +865,67 @@
     return [...groups.values()].sort((a, b) => a.start - b.start).slice(0, opts.limit || 200);
   }
 
+
+  /**
+   * Match Finder without a TV guide: many providers name event channels after the fixture
+   * ("Live Football 09 : Man Utd vs Palace 12:45 pm") and keep per-club channels ("EPL SOUTHAMPTON").
+   * items = live channels {id, name, categoryId}; catName(categoryId) → category name.
+   * Returns { matches: [{title, start|null, timeLabel, streams}], clubs: [stream] }.
+   */
+  const CLUB_CAT_RE = /ppv|team|club|epl|premier|championship|league|liga|serie|bundesliga|sport|football|soccer/;
+  function parseNameTime(name, now) {
+    let m = /(20\d\d)-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(name);
+    if (m) return { start: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime(), label: null };
+    m = /\b(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d\d)\b/.exec(name);
+    if (m) {
+      const y = /\b(20\d\d)\b/.exec(name); const d = new Date(now);
+      let t = new Date(y ? +y[1] : d.getFullYear(), +m[2] - 1, +m[1], +m[3], +m[4]).getTime();
+      if (!y && t < now - 180 * 86400000) t = new Date(d.getFullYear() + 1, +m[2] - 1, +m[1], +m[3], +m[4]).getTime();
+      return { start: t, label: null };
+    }
+    m = /\b(\d{1,2})[:.](\d\d)\s*(am|pm)?\b/i.exec(name);
+    if (m) {
+      let h = +m[1]; const ap = (m[3] || '').toLowerCase();
+      if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0;
+      if (h > 23) return { start: null, label: null };
+      return { start: null, label: String(h).padStart(2, '0') + ':' + m[2] };
+    }
+    return { start: null, label: null };
+  }
+  function matchTitleFromName(name) {
+    let t = String(name).replace(/\((20\d\d-\d\d-\d\d[^)]*)\)/g, '').replace(/\b\d{1,2}[:.]\d\d\s*(am|pm)?\s*(uk)?\b/gi, '');
+    const parts = t.split(/\s*[|]\s*|\s+:\s+|^[^:]{1,40}:\s*/).map((x) => x.trim()).filter(Boolean);
+    const hit = parts.find((x) => MATCH_RE.test(' ' + x + ' ') || /\s@\s/.test(x)) || t;
+    return hit.replace(/\s*-\s*\d{1,2}\/\d{1,2}\s*$/, '').replace(/^\(?[A-Z]{2,5}\s*\d*\)?\s*[:|-]\s*/, '').replace(/\s+/g, ' ').trim();
+  }
+  function searchChannelNames(items, catName, query, opts = {}) {
+    const alts = expandQuery(query);
+    const out = { matches: [], clubs: [] };
+    if (!alts.length || !items) return out;
+    const now = opts.now || Date.now();
+    const groups = new Map();
+    for (const it of items) {
+      const fn = fold(it.name);
+      if (!alts.some((a) => fn.includes(a) && matchKeyword(fn, a, 'wholeWord'))) continue;
+      const isMatch = MATCH_RE.test(it.name) || /\s@\s/.test(it.name);
+      if (isMatch) {
+        const tm = parseNameTime(it.name, now);
+        if (tm.start != null && tm.start < now - 6 * 3600000) continue;
+        const title = matchTitleFromName(it.name);
+        const key = (matchupKey(title) || fold(title)) + '|' + (tm.start != null ? Math.round(tm.start / 1800000) : tm.label || '');
+        let g = groups.get(key);
+        if (!g) { g = { title, start: tm.start, stop: tm.start != null ? tm.start + 2 * 3600000 : null, timeLabel: tm.label, streams: [], fromNames: true }; groups.set(key, g); }
+        g.streams.push(it);
+      } else {
+        const cn = fold((catName && catName(it.categoryId)) || '');
+        if (CLUB_CAT_RE.test(cn) || isSports(fn)) out.clubs.push(it);
+      }
+    }
+    out.matches = [...groups.values()].sort((a, b) => (a.start == null ? 1 : 0) - (b.start == null ? 1 : 0) || (a.start || 0) - (b.start || 0) || (a.timeLabel || '').localeCompare(b.timeLabel || ''));
+    out.clubs = out.clubs.slice(0, 40);
+    return out;
+  }
+
   // ───────────────────────────── Redaction ─────────────────────────────
 
   function redact(text, secrets) {
@@ -891,7 +952,7 @@
     DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
     // user library
     Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities,
-    redact, isSports, parseXMLTV, searchGuide, expandQuery,
+    redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
     liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };
 });

@@ -14,7 +14,7 @@
 .theme-grey img, .theme-grey .thumb, .theme-grey .detail-bg { filter: grayscale(1); }
 .theme-light .poster .cap { color: #fff; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html { font-size: calc(100vw / 96); }
+html { font-size: calc(100vw / 106); }
 html, body { width: 100%; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
   font-family: "Amazon Ember", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
 body { font-size: 1.5rem; }
@@ -266,3 +266,23 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 .prog.action { min-height: 6.4rem; align-items: center; justify-content: center; font-size: 1.6rem; font-weight: 700; letter-spacing: .1rem; text-transform: uppercase; background: transparent; border: .2rem solid var(--line); }
 .prog.action.focus { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .glist { flex: 1; min-height: 0; overflow: hidden; }
+
+/* ── Screen-size picker (after sign-in) ── */
+.size-card { width: 92vw; max-width: 90rem; max-height: 94vh; }
+.size-pick { display: flex; gap: 1.4rem; margin-top: 1.2rem; }
+.sz { flex: 1; border-radius: 1.6rem; background: var(--surface); border: 1px solid var(--line); padding: 2rem 1.4rem; display: flex; flex-direction: column; align-items: center; gap: .6rem; text-align: center; transition: transform .12s; }
+.sz .aa { font-weight: 800; height: 7vw; display: flex; align-items: center; color: var(--text); }
+.sz b { font-size: 1.7rem; } .sz small { font-size: 1.15rem; color: var(--text-2); line-height: 1.35; }
+.sz.focus { background: var(--accent); color: var(--on-accent); border-color: var(--accent); transform: scale(1.05); }
+.sz.focus .aa, .sz.focus small { color: var(--on-accent); }
+/* ── Bigger sizes: keep the guide's programme column readable ── */
+.size-large .gchans { width: 46%; }
+.size-binoculars .gchans { width: 47%; }
+.size-binoculars .gbody { gap: 2rem; }
+.size-binoculars .prog .tm { width: 9.4rem; padding-left: 1.4rem; }
+.size-binoculars .prog .pbar { left: 9.4rem; }
+.size-binoculars .prog .bd { padding: 1.2rem 1.6rem; }
+.size-binoculars .gch .logo { width: 6.6rem; }
+.mtop .searchbox { min-width: 0; }
+.mtop .searchbox input { min-width: 0; width: 100%; }
+.mtop .btn { flex: none; white-space: nowrap; }

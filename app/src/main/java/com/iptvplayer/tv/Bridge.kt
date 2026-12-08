@@ -139,7 +139,7 @@ class Bridge(private val act: MainActivity) {
             val from = u.getQueryParameter("from")?.toLongOrNull() ?: (now - 3 * 3600_000L)
             val to = u.getQueryParameter("to")?.toLongOrNull() ?: (now + 8 * 86400_000L)
             val res = Guide.search(d, u.getQueryParameter("q") ?: "", from, to, u.getQueryParameter("mo") != "0", u.getQueryParameter("limit")?.toIntOrNull() ?: 200)
-            json(200, JSONObject().put("fetchedAt", d.fetchedAt).put("results", res).toString())
+            json(200, JSONObject().put("fetchedAt", d.fetchedAt).put("programmes", d.size).put("results", res).toString())
         } catch (e: Throwable) { err(e) }
     }
 

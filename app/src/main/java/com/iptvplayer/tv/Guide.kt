@@ -42,11 +42,14 @@ object Guide {
 
     @Volatile private var loading = false
 
+    /** An empty guide is re-checked every 20 minutes; a full one every 6 hours. */
+    private fun maxAge(d: Data) = if (d.size == 0) 20 * 60_000L else MAX_AGE
+
     /** Guide data if it's already in memory; otherwise starts loading it in the background and returns null. */
     fun peek(ctx: Context, creds: Creds?): Data? {
         val d = data
         if (d != null) {
-            if (System.currentTimeMillis() - d.fetchedAt > MAX_AGE) prewarm(ctx, creds)
+            if (System.currentTimeMillis() - d.fetchedAt > maxAge(d)) prewarm(ctx, creds)
             return d
         }
         prewarm(ctx, creds)
@@ -91,9 +94,9 @@ object Guide {
     /** Returns guide data, loading from disk or downloading as needed. */
     fun get(ctx: Context, creds: Creds, force: Boolean): Data = synchronized(lock) {
         val now = System.currentTimeMillis()
-        data?.let { if (!force && now - it.fetchedAt < MAX_AGE) return it }
+        data?.let { if (!force && now - it.fetchedAt < maxAge(it)) return it }
         if (!force && data == null) {
-            readDisk(ctx)?.let { data = it; if (now - it.fetchedAt < MAX_AGE) return it }
+            readDisk(ctx)?.let { data = it; if (now - it.fetchedAt < maxAge(it)) return it }
         }
         try {
             val fresh = download(creds)
@@ -177,7 +180,7 @@ object Guide {
             }
         }
         conn.disconnect()
-        if (n == 0) throw XtreamException("unsupportedResponse", "Your provider's TV guide is empty.")
+        // Providers sometimes publish a guide with channels but no programmes; keep that as an (empty) result.
         return Data(now, channels.toTypedArray(), start.copyOf(n), stop.copyOf(n), ch.copyOf(n), titles.toTypedArray(), descs.toTypedArray())
     }
 

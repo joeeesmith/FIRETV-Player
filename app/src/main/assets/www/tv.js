@@ -46,13 +46,24 @@
     play: '<path d="M7 4v16l13-8z" fill="currentColor"/>',
   };
   var icon = function (n) { return '<svg class="i" viewBox="0 0 24 24">' + (ICON[n] || '') + '</svg>'; };
-  function applyTheme() {
+  // Screen size: everything is sized in rem, so one root size scales the whole UI.
+  var SIZES = [
+    { id: 'compact', label: 'Compact', d: 'Fits the most on screen', div: 114 },
+    { id: 'standard', label: 'Standard', d: 'Recommended', div: 106 },
+    { id: 'large', label: 'Large', d: 'Bigger text and buttons', div: 94 },
+    { id: 'binoculars', label: 'Binoculars', d: 'Extra large, easy to read from the sofa', div: 78 },
+  ];
+  function sizeOf(id) { return SIZES.filter(function (x) { return x.id === id; })[0] || SIZES[1]; }
+  function remPx() { return parseFloat(getComputedStyle(document.documentElement).fontSize) || window.innerWidth / 106; }
+  function applyTheme(sizeOverride) {
     var t = (S && S.settings && S.settings.theme) || 'dark';
-    document.documentElement.className = 'theme-' + t;
+    var sz = sizeOf(sizeOverride || (S && S.settings && S.settings.size));
+    document.documentElement.className = 'theme-' + t + ' size-' + sz.id;
+    document.documentElement.style.fontSize = 'calc(100vw / ' + sz.div + ')';
   }
 
   // ───────────── State & persistence ─────────────
-  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', liveTab: null, liveSub: null };
+  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', liveTab: null, liveSub: null };
   function loadJSON(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   var S = {
     settings: Object.assign({}, DEFAULTS, loadJSON('settings', {})),
@@ -596,7 +607,7 @@
       chans = list;
       delete Z.chans; delete Z.progs; progEl.innerHTML = '';
       if (!chans.length) { emptyMsg(chEl, '', tab.id === 'fav' ? 'No favourites yet' : 'No channels here', tab.id === 'fav' ? 'Press ☰ Menu on a channel to add it.' : ''); return; }
-      var px = window.innerWidth / 960;
+      var px = remPx() / 10;
       var playing = S.lastPlayed;
       vzone('chans', chEl, {
         items: chans, itemH: 80 * px, gap: 6 * px,
@@ -687,7 +698,7 @@
     var done = function (list) {
       list = list.filter(function (p) { return p.end <= now && p.start >= from; }).reverse();
       if (!list.length) { emptyMsg(box, '', 'Nothing to catch up on', 'Your provider hasn\'t published past programmes for this channel.'); return; }
-      var px = window.innerWidth / 960;
+      var px = remPx() / 10;
       vzone('catchup', box, { items: list, itemH: 84 * px, gap: 8 * px,
         render: function (p) { return '<div class="prog past"><div class="tm"><b>' + hhmm(p.start) + '</b><small>' + new Date(p.start).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }) + '</small></div><div class="bd"><b>' + esc(p.title) + '</b><small>' + dur((p.end - p.start) / 1000) + '</small></div></div>'; },
         ok: function (i) { playCatchup(c, list[i]); } });
@@ -745,7 +756,7 @@
     var key = kind + 'Cat';
     var sel = S.settings[key] || '_new';
     if (sel === '_new' && !sec.recentlyAdded(2).length) sel = '_all';
-    var px = window.innerWidth / 960;
+    var px = remPx() / 10;
     var catZone = vzone('cats', catEl, {
       items: cats, itemH: 46 * px, gap: 4 * px, index: Math.max(0, cats.findIndex(function (c) { return c.id === sel; })),
       render: function (c) { return '<div class="cat' + (c.id === sel ? ' sel' : '') + '"><span class="nm">' + esc(c.name) + '</span>' + (c.count ? '<span class="n">' + c.count + '</span>' : '') + '</div>'; },
@@ -771,7 +782,7 @@
       items = list(sel);
       if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press ☰ (Menu) on a title to add it to Favourites.' : ''); return; }
       vzone('grid', gridEl, {
-        items: items, cols: 4, gap: 18 * px, ratio: 1.5,
+        items: items, cols: { compact: 5, binoculars: 3 }[S.settings.size] || 4, gap: 18 * px, ratio: 1.5,
         render: function (it) {
           return posterCard(kind === 'movie' ? it.poster : it.cover, it.name, kind, it.id, kind === 'movie' ? C.Library.record(S.lib, 'movie', it.id) : null).replace('card-post f', 'f').replace('<div class="f">', '<div class="f" style="height:100%">').replace('class="poster"', 'class="poster" style="height:100%"');
         },
@@ -845,7 +856,7 @@
         listZone('dseason', sEls, { horizontal: true, index: seasons.indexOf(season), exits: { up: 'dbtn', down: 'deps' },
           onFocus: function (i) { sEls[i].scrollIntoView({ inline: 'center', block: 'nearest' }); },
           ok: function (i) { season = seasons[i]; paint(true); focusZone('dseason', i); } });
-        var px = window.innerWidth / 960;
+        var px = remPx() / 10;
         vzone('deps', info.querySelector('.eps'), { items: eps, itemH: 90 * px, gap: 6 * px,
           render: function (e) {
             var r = C.Library.record(S.lib, 'episode', e.id), p = r && r.duration ? (r.completed ? 100 : Math.round(100 * r.position / r.duration)) : 0;
@@ -868,7 +879,20 @@
     ((S.raw.live && S.raw.live.items) || []).forEach(function (st) { var k = (st.epgId || '').toLowerCase(); if (k) (idx[k] = idx[k] || []).push(st); });
     return (S.epgIndex = idx);
   }
+  function channelSearch(q) {
+    var items = (S.raw.live && S.raw.live.items) || [];
+    return C.searchChannelNames(items, function (id) { return liveCatName({ categoryId: id }); }, q);
+  }
+  function whenLabel(ev, long) {
+    var now = Date.now();
+    if (ev.start == null) return ev.timeLabel ? ev.timeLabel : 'Match channel';
+    if (ev.start <= now && (ev.stop || ev.start + 7200e3) > now) return null;
+    var today = new Date(ev.start).toDateString() === new Date().toDateString();
+    var day = today ? 'Today' : new Date(ev.start).toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'short' } : { weekday: 'short' });
+    return day + ' ' + hhmm(ev.start);
+  }
   function eventStreams(ev) {
+    if (ev.streams) return ev.streams;
     var idx = streamsByEpg(), accepted = new Set((S.settings.filter.languages || []).map(function (x) { return x.toUpperCase(); })), seen = {}, out = [];
     ev.channels.forEach(function (ch) { (idx[ch] || []).forEach(function (st) { if (!seen[st.id]) { seen[st.id] = 1; out.push(st); } }); });
     function score(st) { var t = langTag(st), sc = accepted.has(t) ? 0 : 10; if (/ᴴᴰ|\bHD\b|FHD|4K|ᵁᴴᴰ/i.test(st.name)) sc -= 2; if (/\b(SD|LQ)\b/i.test(st.name)) sc += 2; return sc; }
@@ -881,10 +905,9 @@
   }
   function matchRow(title, events) {
     return { title: title, items: events, render: function (ev) {
-      var now = Date.now(), on = ev.start <= now && ev.stop > now;
-      var day = new Date(ev.start).toDateString() === new Date().toDateString() ? 'Today' : new Date(ev.start).toLocaleDateString(undefined, { weekday: 'short' });
+      var w = whenLabel(ev, false);
       var n = eventStreams(ev).length;
-      return '<div class="match f"><div class="when">' + (on ? '<span class="pill">ON NOW</span>' : esc(day + ' ' + hhmm(ev.start))) + '</div><div class="t">' + esc(ev.title) + '</div><div class="d">' + n + ' channel' + (n === 1 ? '' : 's') + (ev.team ? '  ·  ' + esc(ev.team) : '') + '</div></div>';
+      return '<div class="match f"><div class="when">' + (w == null ? '<span class="pill">ON NOW</span>' : esc(w)) + '</div><div class="t">' + esc(ev.title) + '</div><div class="d">' + n + ' channel' + (n === 1 ? '' : 's') + (ev.team ? '  ·  ' + esc(ev.team) : '') + '</div></div>';
     }, ok: function (ev) { var st = eventStreams(ev); if (!st.length) { toast('No linked channels for this listing'); return; } playLive(st, 0); } };
   }
   function loadTeamMatches() {
@@ -894,22 +917,23 @@
     (function next() {
       if (i >= teams.length) {
         var now = Date.now();
-        S.teamMatches = all.filter(function (e) { return e.stop > now; }).sort(function (a, b) { return a.start - b.start; });
+        S.teamMatches = all.filter(function (e) { return e.start == null || e.stop > now; }).sort(function (a, b) { return (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0); }).slice(0, 30);
         if (S.section === 'home' && !S.inDetail && S.teamMatches.length) { var idx = Z.home && Z.home.index; var wasHome = cur === 'home'; render(); if (wasHome) focusZone('home', idx); }
         return;
       }
       var t = teams[i++];
+      channelSearch(t).matches.slice(0, 6).forEach(function (e) { e.team = t; all.push(e); });
       guideSearch(t, 8, true, 6).then(function (r) { r.results.forEach(function (e) { e.team = t; if (!all.some(function (x) { return x.title === e.title && Math.abs(x.start - e.start) < 6e5; })) all.push(e); }); next(); }, next);
     })();
   }
   var M = { q: '', days: 3, results: null, loading: false, err: null };
   function renderMatches(main) {
     var s = screen(main, 'Match Finder', 'Type a team to see every channel showing it — any language. ▲▼ in the player flips between them.');
-    var top = document.createElement('div'); top.style.cssText = 'display:flex;gap:1.6rem;margin-top:1.6rem;align-items:center;padding:.6rem';
+    var top = document.createElement('div'); top.className = 'mtop'; top.style.cssText = 'display:flex;gap:1.6rem;margin-top:1.6rem;align-items:center;padding:.6rem';
     top.innerHTML = '<div class="searchbox f" style="flex:1">' + icon('ball') + '<input id="mq" placeholder="Team or competition — e.g. Southampton" value="' + esc(M.q) + '"></div>' +
       '<div class="btn f">' + (M.days === 1 ? 'Today' : M.days === 3 ? 'Next 3 days' : 'Next 7 days') + '</div><div class="btn f">★ Save team</div>';
     s.appendChild(top);
-    var teamsEl = document.createElement('div'); teamsEl.className = 'strip'; teamsEl.style.cssText = 'margin-top:1rem;min-height:6.6rem';
+    var teamsEl = document.createElement('div'); teamsEl.className = 'strip'; teamsEl.style.cssText = S.settings.teams.length ? 'margin-top:1rem;min-height:6.6rem' : 'display:none';
     teamsEl.innerHTML = S.settings.teams.map(function (t) { return '<div class="chip f">' + esc(t) + '</div>'; }).join('');
     s.appendChild(teamsEl);
     var res = document.createElement('div'); res.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column';
@@ -930,28 +954,39 @@
     input.onEnterKey = function () { M.q = input.value.trim(); run(); };
     input.oninput = function () { clearTimeout(M.t); M.t = setTimeout(function () { M.q = input.value.trim(); run(); }, 700); };
     function paint() {
-      if (M.loading) { res.innerHTML = '<div class="empty"><div class="spinner"></div><div>' + (M.results ? 'Searching…' : 'Loading the TV guide — first time only, a few seconds…') + '</div></div>'; delete Z.mres; return; }
-      if (M.err) { emptyMsg(res, '', 'Couldn\'t load the TV guide', M.err.message || ''); delete Z.mres; return; }
-      if (!M.results) { emptyMsg(res, 'ball', 'Find your team', 'Search your provider\'s TV guide across every channel, including foreign ones. Nicknames work too.'); delete Z.mres; return; }
-      if (!M.results.length) { emptyMsg(res, 'ball', 'No listings for “' + M.q + '”', 'Try a wider date range or a different spelling.'); delete Z.mres; return; }
-      var now = Date.now(), rows = [];
+      if (M.loading) { res.innerHTML = '<div class="empty"><div class="spinner"></div><div>Searching…</div></div>'; delete Z.mres; return; }
+      if (!M.results) { emptyMsg(res, 'ball', 'Find your team', 'Type a club to see every channel showing its matches, including foreign ones. Nicknames work too, like Saints or Spurs.'); delete Z.mres; return; }
+      var rows = [];
       var linked = M.results.filter(function (ev) { return eventStreams(ev).length; });
-      if (!linked.length) { emptyMsg(res, 'ball', 'Listed, but not on your channels', M.results.length + ' listing' + (M.results.length === 1 ? '' : 's') + ' found for “' + M.q + '”, but none are linked to channels in your list.'); delete Z.mres; return; }
-      linked.forEach(function (ev) {
-        var st = eventStreams(ev), on = ev.start <= now && ev.stop > now;
-        var day = new Date(ev.start).toDateString() === new Date().toDateString() ? 'Today' : new Date(ev.start).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
-        rows.push({ title: (on ? '● ON NOW  ' : day + '  ' + hhmm(ev.start) + '  ') + '·  ' + ev.title, count: st.length + ' channel' + (st.length === 1 ? '' : 's'),
+      var named = (M.names && M.names.matches) || [], clubs = (M.names && M.names.clubs) || [];
+      function eventRow(ev) {
+        var st = eventStreams(ev), w = whenLabel(ev, true);
+        return { title: (w == null ? '● ON NOW  ·  ' : w + '  ·  ') + ev.title, count: st.length + ' channel' + (st.length === 1 ? '' : 's'),
           items: st.slice(0, 30),
           render: function (c) { return '<div class="chip f">' + (langTag(c) ? '<span class="tag">' + esc(langTag(c)) + '</span>' : '') + esc(cleanName(c.name)) + '  ▶</div>'; },
-          ok: function (c, i) { playLive(st, i); } });
-      });
-      rowsZone('mres', res, rows, { exits: { up: function () { return teamEls.length ? 'mteams' : 'mtop'; }, left: 'rail' } });
+          ok: function (c, i) { playLive(st, i); } };
+      }
+      linked.forEach(function (ev) { rows.push(eventRow(ev)); });
+      named.forEach(function (ev) { rows.push(eventRow(ev)); });
+      if (clubs.length) rows.push({ title: 'Club channels', count: clubs.length + ' channel' + (clubs.length === 1 ? '' : 's'), items: clubs,
+        render: function (c) { return '<div class="chip f">' + esc(cleanName(c.name)) + '  ▶</div>'; }, ok: function (c, i) { playLive(clubs, i); } });
+      if (!rows.length) {
+        emptyMsg(res, 'ball', 'Nothing found for “' + M.q + '”', M.guideEmpty ? 'Your provider isn\'t publishing TV listings right now, and no channels are named after this team. Try the club\'s full name or a nickname.' : 'Try a wider date range, a different spelling or a nickname.');
+        delete Z.mres; return;
+      }
+      res.innerHTML = '';
+      if (M.guideEmpty || M.guideErr) { var n = document.createElement('div'); n.className = 'note'; n.style.cssText = 'padding:0 .6rem .6rem'; n.textContent = 'Your provider\'s TV listings are empty right now, so these are channels named after the match or the club.'; res.appendChild(n); }
+      var box = document.createElement('div'); box.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column'; res.appendChild(box);
+      rowsZone('mres', box, rows, { exits: { up: function () { return teamEls.length ? 'mteams' : 'mtop'; }, left: 'rail' } });
     }
     function run() {
       if ((M.q || '').length < 2) { M.results = null; paint(); return; }
-      M.loading = true; M.err = null; paint();
       var q = M.q;
-      guideSearch(q, M.days, true, 120).then(function (r) { if (q !== M.q) return; M.loading = false; M.results = r.results; paint(); }, function (e) { M.loading = false; M.err = e; paint(); });
+      M.names = channelSearch(q); M.guideEmpty = false; M.guideErr = null;
+      M.loading = true; paint();
+      guideSearch(q, M.days, true, 120).then(function (r) {
+        if (q !== M.q) return; M.loading = false; M.results = r.results || []; M.guideEmpty = r.programmes === 0; paint();
+      }, function (e) { if (q !== M.q) return; M.loading = false; M.results = []; M.guideErr = e; paint(); });
     }
     paint();
     if (M.q && !M.results) run();
@@ -1006,6 +1041,7 @@
     var f = S.settings.filter;
     var items = [
       { l: 'Account', d: A && A.connection() ? JSON.parse(A.connection()).username + '  ·  ' + JSON.parse(A.connection()).server : '', v: (S.account && S.account.status) || '' },
+      { l: 'Screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(S.settings.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); S.settings.size = ids[(ids.indexOf(sizeOf(S.settings.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
       { l: 'Appearance', d: 'Dark, light or greyscale', v: { dark: 'Dark', light: 'Light', grey: 'Greyscale' }[S.settings.theme || 'dark'], act: function () { var order = ['dark', 'light', 'grey']; S.settings.theme = order[(order.indexOf(S.settings.theme || 'dark') + 1) % 3]; saveSettings(); applyTheme(); } },
       { l: 'Refresh library now', d: S.raw.live ? 'Last updated ' + ago(S.raw.live.cachedAt) : '', v: S.refreshing ? 'Updating…' : '', act: function () { refreshAll(true); } },
       { l: 'English only', d: 'Hide channels, films and series labelled as other languages', v: f.enabled ? 'On' : 'Off', act: function () { f.enabled = !f.enabled; applyFilter(); } },
@@ -1064,10 +1100,23 @@
         if (r.error) { els[3].textContent = 'Sign in'; $('#lerr').innerHTML = '<div class="err"><b>' + esc(r.error.message) + '</b>' + esc(r.error.hint || '') + '</div>'; return; }
         S.account = r.account; save('account', r.account, 0);
         if (r.changed) { S.lib.overrides = {}; S.seriesCache = {}; localStorage.removeItem('seriesCache'); }
-        el.classList.add('hidden'); el.innerHTML = ''; S.loginOpen = false;
-        startApp(true);
+        loadKind('live').catch(function () {});
+        pickSize(el, function () { el.classList.add('hidden'); el.innerHTML = ''; S.loginOpen = false; startApp(true); });
       });
     }
+  }
+
+  /** Asked once you sign in: how big should everything be? Moving between choices previews them live. */
+  function pickSize(el, done) {
+    var cur = SIZES.map(function (x) { return x.id; }).indexOf(sizeOf(S.settings.size).id);
+    el.innerHTML = '<div class="login-card size-card"><div class="login-brand"><div class="logo-mark">' + LOGO + '</div><b>IPTV PLAYER</b></div>' +
+      '<h1>How big do you want things?</h1><div class="sub">Move left and right to preview, then press OK. You can change this any time in Settings.</div>' +
+      '<div class="size-pick">' + SIZES.map(function (x) { return '<div class="sz f"><div class="aa" style="font-size:calc(100vw / ' + x.div + ' * 2.6)">Aa</div><b>' + x.label + '</b><small>' + x.d + '</small></div>'; }).join('') + '</div></div>';
+    var els = [].slice.call(el.querySelectorAll('.sz'));
+    listZone('size', els, { horizontal: true, index: cur,
+      onFocus: function (i) { applyTheme(SIZES[i].id); },
+      ok: function (i) { S.settings.size = SIZES[i].id; saveSettings(); applyTheme(); done(); } });
+    focusZone('size', cur);
   }
 
   // ───────────── Start-up ─────────────
