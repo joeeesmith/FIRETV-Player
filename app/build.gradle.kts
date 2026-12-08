@@ -52,4 +52,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.annotation:annotation:1.8.2")
+    implementation("androidx.annotation:annotation-experimental:1.4.1")
 }
