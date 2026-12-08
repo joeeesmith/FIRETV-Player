@@ -286,3 +286,6 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 .mtop .searchbox { min-width: 0; }
 .mtop .searchbox input { min-width: 0; width: 100%; }
 .mtop .btn { flex: none; white-space: nowrap; }
+/* ── Server addresses panel ── */
+.srv-card { width: 92vw; max-width: 84rem; max-height: 94vh; overflow: hidden; }
+.srv-card .setting { margin: 0; }

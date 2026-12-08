@@ -27,7 +27,8 @@ class Bridge(private val act: MainActivity) {
     private val cacheDir = File(act.filesDir, "cache").apply { mkdirs() }
     private val cacheable = setOf("get_live_categories", "get_vod_categories", "get_series_categories", "get_live_streams", "get_vod_streams", "get_series")
 
-    private fun creds(): Creds? = CredStore.load(act)
+    /** The login, pointed at whichever server address is working best right now. */
+    private fun creds(): Creds? = Servers.creds(act)
 
     // ───────── JavaScript interface ─────────
 
@@ -38,7 +39,7 @@ class Bridge(private val act: MainActivity) {
     } catch (e: Exception) { "1.0" }
 
     @JavascriptInterface fun connection(): String {
-        val c = creds() ?: return ""
+        val c = CredStore.load(act) ?: return ""
         return JSONObject().put("server", c.server).put("username", c.username).toString()
     }
 
@@ -46,10 +47,10 @@ class Bridge(private val act: MainActivity) {
         io.execute {
             val result = try {
                 val (c, account) = Xtream.connect(server, username, password)
-                val prev = creds()
+                val prev = CredStore.load(act)
                 CredStore.save(act, c)
                 val changed = prev == null || prev.server != c.server || prev.username != c.username
-                if (changed) { clearCache(); Guide.clear(act) }
+                if (changed) { clearCache(); Guide.clear(act); Servers.clear(act) }
                 JSONObject().put("account", account).put("changed", changed).put("server", c.server)
             } catch (e: Throwable) {
                 JSONObject().put("error", Xtream.mapError(e).toJson())
@@ -105,8 +106,30 @@ class Bridge(private val act: MainActivity) {
 
     @JavascriptInterface fun signOut() {
         CredStore.clear(act)
+        Servers.clear(act)
         clearCache()
         Guide.clear(act)
+    }
+
+    // ───────── Backup servers ─────────
+
+    @JavascriptInterface fun servers(cb: String) { io.execute { act.callJs(cb, JSONObject().put("servers", Servers.describe(act)).toString()) } }
+
+    @JavascriptInterface fun addServer(url: String, cb: String) {
+        io.execute {
+            val r = try { JSONObject().put("added", Servers.add(act, url)).put("servers", Servers.describe(act)) }
+            catch (e: Throwable) { JSONObject().put("error", Xtream.mapError(e).toJson()) }
+            act.callJs(cb, r.toString())
+        }
+    }
+
+    @JavascriptInterface fun removeServer(url: String, cb: String) {
+        io.execute { Servers.remove(act, url); act.callJs(cb, JSONObject().put("servers", Servers.describe(act)).toString()) }
+    }
+
+    /** Times every address and switches to the fastest. */
+    @JavascriptInterface fun rankServers(cb: String) {
+        io.execute { act.callJs(cb, JSONObject().put("servers", Servers.rank(act)).toString()) }
     }
 
     @JavascriptInterface fun clearCache() { cacheDir.listFiles()?.forEach { it.delete() } }
@@ -154,16 +177,29 @@ class Bridge(private val act: MainActivity) {
                 mapOf("X-Cached-At" to cacheFile.lastModified().toString(), "Access-Control-Expose-Headers" to "X-Cached-At"),
                 cacheFile.inputStream().buffered(1 shl 16))
         }
-        return try {
-            val conn = Xtream.open(Xtream.apiUrl(c, action, params), 15000, if (cacheFile != null) 180000 else 30000)
-            val code = conn.responseCode
-            if (code == 401 || code == 403) return err(XtreamException("invalidCredentials", "The username or password was not accepted."))
-            if (code !in 200..299) return err(XtreamException("httpStatus", "The server returned an error (HTTP $code)."))
-            val body: InputStream = conn.inputStream.buffered(1 shl 16)
-            val stream = if (cacheFile != null) TeeToFile(body, cacheFile) else body
-            WebResourceResponse("application/json", "utf-8", 200, "OK",
-                mapOf("X-Cached-At" to System.currentTimeMillis().toString(), "Access-Control-Expose-Headers" to "X-Cached-At"), stream)
-        } catch (e: Throwable) { err(e) }
+        // Try the server in use, then each backup in turn if it can't be reached; remember the one that worked.
+        val tried = HashSet<String>()
+        var server = c.server
+        var lastErr: Throwable? = null
+        while (server !in tried) {
+            tried.add(server)
+            try {
+                val conn = Xtream.open(Xtream.apiUrl(c.copy(server = server), action, params), 12000, if (cacheFile != null) 180000 else 30000)
+                val code = conn.responseCode
+                if (code == 401 || code == 403) return err(XtreamException("invalidCredentials", "The username or password was not accepted."))
+                if (code in 500..599) throw XtreamException("httpStatus", "The server returned an error (HTTP $code).")
+                if (code !in 200..299) return err(XtreamException("httpStatus", "The server returned an error (HTTP $code)."))
+                if (server != c.server) Servers.setActive(act, server)
+                val body: InputStream = conn.inputStream.buffered(1 shl 16)
+                val stream = if (cacheFile != null) TeeToFile(body, cacheFile) else body
+                return WebResourceResponse("application/json", "utf-8", 200, "OK",
+                    mapOf("X-Cached-At" to System.currentTimeMillis().toString(), "Access-Control-Expose-Headers" to "X-Cached-At"), stream)
+            } catch (e: Throwable) {
+                lastErr = e
+                server = Servers.next(act, c, server) ?: break
+            }
+        }
+        return err(lastErr ?: XtreamException("unreachable", "The server couldn't be reached."))
     }
 
     private fun guideSearch(u: Uri): WebResourceResponse {

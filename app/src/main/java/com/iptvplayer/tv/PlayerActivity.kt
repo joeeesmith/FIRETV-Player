@@ -108,6 +108,8 @@ class PlayerActivity : Activity() {
     private var firstRebufferAt = 0L
     private var wasReady = false
     private var autoSwitchedToHls = false
+    private var serversTried = 0
+    private var limitChecked = false
 
     private val isLive get() = kind == "live"
     private val seekable get() = !isLive
@@ -115,7 +117,7 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        creds = CredStore.load(this)
+        creds = Servers.creds(this)
         val p = JSONObject(intent.getStringExtra("payload") ?: "{}")
         kind = p.optString("kind", "live")
         items = p.optJSONArray("items") ?: JSONArray()
@@ -184,6 +186,8 @@ class PlayerActivity : Activity() {
     /** If a stream sits buffering too long without an error (common with IPTV servers), reconnect. */
     private val stallCheck = Runnable {
         if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+            if (retries == 2) checkConnectionLimit(false)
+            if (retries >= 2 && tryNextServer()) return@Runnable
             if (retries < 6) {
                 retries++
                 setStatus("Reconnecting… (attempt $retries)", true)
@@ -374,6 +378,42 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** Moves to the next backup server address (if any are saved) and carries on from the same point. */
+    private fun tryNextServer(): Boolean {
+        val c = creds ?: return false
+        val total = Servers.all(this, CredStore.load(this) ?: c).size
+        if (total < 2 || serversTried >= total - 1) return false
+        val next = Servers.next(this, c, c.server) ?: return false
+        serversTried++; retries = 0
+        creds = c.copy(server = next)
+        Servers.setActive(this, next)
+        setStatus("Trying backup server ${serversTried}…", true)
+        playCurrent(if (seekable) player.currentPosition / 1000.0 else 0.0, usingFallback)
+        return true
+    }
+
+    /**
+     * Asks the provider how many connections the login is using. If another device has them, say so plainly:
+     * that's the most common cause of refused or stuttering streams that no setting can fix.
+     */
+    private fun checkConnectionLimit(refused: Boolean) {
+        if (limitChecked) return
+        limitChecked = true
+        val c = creds ?: return
+        io.execute {
+            val (active, max) = Xtream.connections(c)
+            if (active == null || max == null || max <= 0) return@execute
+            // While we're streaming, one of the active connections is ours.
+            val others = if (refused) active else active - 1
+            if (others >= max || (refused && active >= max)) {
+                ui.post {
+                    setStatus("Your login is in use on another device ($active of $max connection${if (max == 1) "" else "s"}).\n" +
+                        "Stop watching there, or ask your provider for more connections.\n\nOK  try again     BACK  exit", false)
+                }
+            }
+        }
+    }
+
     private fun handleError(e: PlaybackException) {
         val code = e.errorCode
         val network = code in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
@@ -388,8 +428,11 @@ class PlayerActivity : Activity() {
             playCurrent(0.0, true); return
         }
         if (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
-            setStatus("The provider refused this stream.\nYour account may be at its connection limit.\n\nOK  try again     BACK  exit", false); return
+            if (tryNextServer()) return
+            setStatus("The provider refused this stream.\n\nOK  try again     BACK  exit", false)
+            checkConnectionLimit(true); return
         }
+        if (network && retries >= 2 && tryNextServer()) return
         if (network && retries < 5) {
             retries++
             val pos = if (seekable) player.currentPosition / 1000.0 else 0.0

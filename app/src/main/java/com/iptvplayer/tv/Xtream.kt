@@ -193,6 +193,13 @@ object Xtream {
         throw last ?: XtreamException("unreachable", "The server couldn't be reached.")
     }
 
+    /** (connections in use, connections allowed) from a quick account check, or nulls if unknown. */
+    fun connections(c: Creds): Pair<Int?, Int?> = try {
+        val conn = open(apiUrl(c, null), 6000, 8000)
+        val ui = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("user_info") ?: JSONObject()
+        Pair(ui.optString("active_cons").toIntOrNull(), ui.optString("max_connections").toIntOrNull())
+    } catch (e: Exception) { Pair(null, null) }
+
     /** Short EPG for the player overlay: [(start, end, title)]. */
     fun shortEpg(c: Creds, streamId: Long, limit: Int = 4): List<Triple<Long, Long, String>> = try {
         val conn = open(apiUrl(c, "get_short_epg", mapOf("stream_id" to streamId.toString(), "limit" to limit.toString())), 8000, 10000)

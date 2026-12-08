@@ -1040,8 +1040,13 @@
   function renderSettings(main) {
     var s = screen(main, 'Settings');
     var f = S.settings.filter;
+    refreshSettingsInfo();
+    var acc = S.account || {}, conn = A && A.connection() ? JSON.parse(A.connection()) : null;
+    var cons = acc.maxConnections ? '  ·  ' + (acc.activeConnections || 0) + ' of ' + acc.maxConnections + ' connection' + (acc.maxConnections === 1 ? '' : 's') + ' in use' : '';
+    var nb = S.servers ? S.servers.length - 1 : 0;
     var items = [
-      { l: 'Account', d: A && A.connection() ? JSON.parse(A.connection()).username + '  ·  ' + JSON.parse(A.connection()).server : '', v: (S.account && S.account.status) || '' },
+      { l: 'Account', d: (conn ? conn.username : '') + cons, v: acc.status || '' },
+      { l: 'Server addresses', d: nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.', v: nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add', act: openServers },
       { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
       { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick can download from your provider (about 10 seconds)', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
       { l: 'Screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(S.settings.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); S.settings.size = ids[(ids.indexOf(sizeOf(S.settings.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
@@ -1138,6 +1143,90 @@
       }
       if (S.section === 'settings') { var i = Z.settings && Z.settings.index; render(); focusZone('settings', i); }
     });
+  }
+
+  /** Fresh account (connections in use) and server list for Settings, at most every 30 seconds. */
+  function refreshSettingsInfo() {
+    if (!A || !A.servers || (S.infoAt && Date.now() - S.infoAt < 30000)) return;
+    S.infoAt = Date.now();
+    Promise.all([nativeCall('account'), nativeCall('servers')]).then(function (r) {
+      if (r[0] && r[0].account) { S.account = r[0].account; save('account', r[0].account, 0); }
+      if (r[1] && r[1].servers) S.servers = r[1].servers;
+      if (S.section === 'settings' && !S.serversOpen) patchSettingsRows();
+    });
+  }
+
+  /** Updates the Account and Server rows in place, so focus doesn't jump while you're moving through Settings. */
+  function patchSettingsRows() {
+    var acc = S.account || {}, conn = A && A.connection() ? JSON.parse(A.connection()) : null, nb = S.servers ? S.servers.length - 1 : 0;
+    [].slice.call(document.querySelectorAll('.setting')).forEach(function (row) {
+      var b = row.querySelector('.l b'), sm = row.querySelector('.l small'), v = row.querySelector('.v');
+      if (!b) return;
+      if (b.textContent === 'Account') {
+        if (sm) sm.textContent = (conn ? conn.username : '') + (acc.maxConnections ? '  ·  ' + (acc.activeConnections || 0) + ' of ' + acc.maxConnections + ' connection' + (acc.maxConnections === 1 ? '' : 's') + ' in use' : '');
+        if (v) v.textContent = acc.status || '';
+      } else if (b.textContent === 'Server addresses' && v) {
+        v.textContent = nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add';
+        if (sm) sm.textContent = nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.';
+      }
+    });
+  }
+
+  /** Server addresses: the main one plus up to 3 backups; times them and switches to the fastest on request. */
+  function openServers() {
+    if (!A || !A.servers) { toast('Needs the Fire TV app'); return; }
+    var el = $('#login'), back = Z.settings ? Z.settings.index : 0, armed = -1, busy = false, msg = '';
+    S.serversOpen = true; el.classList.remove('hidden');
+    function close() { S.serversOpen = false; el.classList.add('hidden'); el.innerHTML = ''; delete Z.srv; S.infoAt = 0; render(); focusZone('settings', back); }
+    S.backStack.push(close);
+    function backups() { return (S.servers || []).filter(function (x) { return !x.main; }); }
+    function paint(focusIdx) {
+      var list = S.servers || [];
+      el.innerHTML = '<div class="login-card srv-card"><h1>Server addresses</h1>' +
+        '<div class="sub">Providers often give two or three addresses for the same login. Add the spares here: if one is slow or down, the app moves to the next by itself.</div>' +
+        list.map(function (x, i) {
+          var t = x.ms != null ? x.ms + ' ms' : (x.ms === null ? 'Not responding' : '');
+          return '<div class="setting f"><div class="l"><b>' + esc(x.url) + '</b><small>' + (x.main ? 'Main address' : 'Backup') + (t ? '  ·  ' + t : '') +
+            (!x.main ? (armed === i ? '  ·  Press OK again to remove' : '  ·  OK to remove') : '') + '</small></div><div class="v">' + (x.active ? 'In use' : '') + '</div></div>';
+        }).join('') +
+        (backups().length < 3 ? '<div class="field f"><label>Add backup</label><input id="srvnew" placeholder="http://backup.example:8080" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' : '') +
+        '<div id="srverr">' + msg + '</div>' +
+        '<div style="display:flex;gap:1.2rem"><div class="btn primary f" style="flex:1;justify-content:center">' + (busy === 'rank' ? 'Testing…' : 'Find the fastest') + '</div><div class="btn f" style="flex:1;justify-content:center">Done</div></div></div>';
+      var els = [].slice.call(el.querySelectorAll('.f'));
+      var inp = $('#srvnew'), nRows = list.length, hasInput = !!inp;
+      if (inp) inp.onEnterKey = add;
+      listZone('srv', els, { index: Math.min(focusIdx || 0, els.length - 1), ok: function (i) {
+        if (i < nRows) {
+          var x = list[i]; if (x.main) return;
+          if (armed !== i) { armed = i; paint(i); return; }
+          armed = -1; nativeCall('removeServer', x.url).then(function (r) { S.servers = r.servers; msg = ''; paint(Math.max(0, i - 1)); toast('Backup removed'); });
+          return;
+        }
+        if (hasInput && i === nRows) { inp.focus(); return; }
+        var b = i - nRows - (hasInput ? 1 : 0);
+        if (b === 0) rank(); else close();
+      } });
+      focusZone('srv', Math.min(focusIdx || 0, els.length - 1));
+    }
+    function add() {
+      var v = ($('#srvnew') || {}).value; v = (v || '').trim(); if (!v || busy) return;
+      busy = 'add'; msg = '<div class="note">Checking ' + esc(v) + '…</div>'; paint((S.servers || []).length);
+      nativeCall('addServer', v).then(function (r) {
+        busy = false;
+        if (r.error) { msg = '<div class="err"><b>' + esc(r.error.message) + '</b>' + esc(r.error.hint || '') + '</div>'; paint((S.servers || []).length); return; }
+        S.servers = r.servers; msg = ''; toast('Backup added'); paint((S.servers || []).length);
+      });
+    }
+    function rank() {
+      if (busy) return; var idx = Z.srv ? Z.srv.index : 0; busy = 'rank'; paint(idx);
+      nativeCall('rankServers').then(function (r) {
+        busy = false; S.servers = r.servers || S.servers;
+        var act = (S.servers || []).filter(function (x) { return x.active; })[0];
+        msg = act ? '<div class="note">Now using ' + esc(act.url) + '</div>' : '<div class="err"><b>None of the addresses responded.</b>Check your internet connection.</div>';
+        paint(idx);
+      });
+    }
+    nativeCall('servers').then(function (r) { S.servers = r.servers; paint(0); });
   }
 
   /** Asked once you sign in: how big should everything be? Moving between choices previews them live. */
