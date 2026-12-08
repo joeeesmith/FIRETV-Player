@@ -6,7 +6,7 @@ Fire TV / Android TV version of IPTV Player: a player for Xtream Codes-compatibl
 
 1. On the Fire TV, go to **Settings → My Fire TV → Developer options** and allow **Install unknown apps** for **Downloader**. If Developer options is missing, go to **Settings → My Fire TV → About** and press OK on the device name 7 times.
 2. Open **Downloader** and enter:
-   `https://github.com/OWNER/firetv-player/releases/latest/download/IPTV-Player.apk`
+   `https://github.com/joeeesmith/firetv-player/releases/latest/download/IPTV-Player.apk`
 3. Choose **Install**. After it installs, you can delete the APK to save space.
 
 To update, enter the same link again. Every build is signed with the same key, so updates install over the old version and keep your login and favourites.

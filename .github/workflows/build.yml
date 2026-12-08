@@ -30,8 +30,10 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
           else
-            echo "::warning::No KEYSTORE_B64 secret — building with a temporary key (updates won't install over this build)."
+            echo "::warning::Add the KEYSTORE_B64 and KEYSTORE_PASSWORD secrets to publish a release. This run only checks the build."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
           fi
 
       - name: Build APK
@@ -54,6 +56,7 @@ jobs:
           path: out/IPTV-Player.apk
 
       - name: Publish release (stable download link for Downloader)
+        if: env.SIGNED == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
