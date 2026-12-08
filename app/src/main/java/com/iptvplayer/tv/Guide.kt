@@ -60,7 +60,11 @@ object Guide {
         if (creds == null || loading) return
         loading = true
         Thread {
-            try { get(ctx, creds, false); data?.byChannel } catch (e: Exception) { } finally { loading = false }
+            try {
+                // Don't compete with a stream that's playing: wait until it stops.
+                while (PlayerActivity.playing) Thread.sleep(5000)
+                get(ctx, creds, false); data?.byChannel
+            } catch (e: Exception) { } finally { loading = false }
         }.apply { priority = Thread.MIN_PRIORITY + 1 }.start()
     }
 
@@ -140,7 +144,7 @@ object Guide {
 
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        BufferedInputStream(conn.inputStream, 1 shl 16).use { input ->
+        BufferedInputStream(PoliteStream(conn.inputStream), 1 shl 16).use { input ->
             parser.setInput(input, null)
             var inProg = false; var keep = false
             var pStart = 0L; var pStop = 0L; var pCh = ""
@@ -302,4 +306,11 @@ object Guide {
         }
         return out
     }
+}
+
+/** Pauses a background download while something is playing, so the stream gets all the bandwidth. */
+private class PoliteStream(private val inner: java.io.InputStream) : java.io.FilterInputStream(inner) {
+    private fun waitWhilePlaying() { var waited = 0; while (PlayerActivity.playing && waited < 600) { Thread.sleep(500); waited++ } }
+    override fun read(): Int { waitWhilePlaying(); return inner.read() }
+    override fun read(b: ByteArray, off: Int, len: Int): Int { waitWhilePlaying(); return inner.read(b, off, len) }
 }

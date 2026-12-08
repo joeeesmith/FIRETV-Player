@@ -58,6 +58,41 @@ class Bridge(private val act: MainActivity) {
         }
     }
 
+    /**
+     * Measures download speed from the provider for about 7 seconds. A film downloads as fast as the line allows,
+     * so it measures real capacity; a live channel only shows the channel's own bitrate.
+     */
+    @JavascriptInterface fun speedTest(kind: String, id: String, ext: String, cb: String) {
+        io.execute {
+            val c = creds()
+            val result = if (c == null) JSONObject().put("error", XtreamException("invalidCredentials", "Not signed in").toJson()) else try {
+                val url = if (kind == "movie") Xtream.movieUrl(c, id.toLong(), ext) else Xtream.liveUrl(c, id.toLong(), "ts")
+                val t0 = System.nanoTime()
+                val conn = Xtream.open(url, 8000, 10000)
+                var firstByteMs = -1L
+                var total = 0L; var markBytes = 0L; var markAt = 0L; var lastAt = 0L
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf); if (n < 0) break
+                        val now = System.nanoTime()
+                        if (firstByteMs < 0) firstByteMs = (now - t0) / 1_000_000
+                        total += n; lastAt = now
+                        // Skip the first second (connection ramp-up), then measure.
+                        if (markAt == 0L && now - t0 > 1_000_000_000L) { markAt = now; markBytes = total }
+                        if (now - t0 > 7_000_000_000L || total > 80L * 1024 * 1024) break
+                    }
+                }
+                conn.disconnect()
+                val secs = if (markAt > 0 && lastAt > markAt) (lastAt - markAt) / 1e9 else (lastAt - t0) / 1e9
+                val bytes = if (markAt > 0 && lastAt > markAt) total - markBytes else total
+                val mbps = if (secs > 0) bytes * 8 / secs / 1_000_000 else 0.0
+                JSONObject().put("mbps", mbps).put("kind", kind).put("firstByteMs", firstByteMs)
+            } catch (e: Throwable) { JSONObject().put("error", Xtream.mapError(e).toJson()) }
+            act.callJs(cb, result.toString())
+        }
+    }
+
     @JavascriptInterface fun account(cb: String) {
         io.execute {
             val c = creds()

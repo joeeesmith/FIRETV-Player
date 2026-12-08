@@ -45,14 +45,33 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.net.InetAddress
+import java.net.Socket
+import javax.net.SocketFactory
+import android.app.ActivityManager
 
 /**
  * Full-screen player (Media3/ExoPlayer: HLS, MPEG-TS, MKV, MP4, AC-3/E-AC-3 via the Fire TV's decoders).
  *
  * Remote: ▲/▼ change channel (live) · ◀/▶ seek (films/episodes) · OK show info or pause · ☰ audio/subtitles/aspect · Back exit.
  */
+/** Sockets with a large receive window, so high-bitrate streams keep up over Wi-Fi with some latency. */
+object BigBufferSockets : SocketFactory() {
+    private val base = SocketFactory.getDefault()
+    private fun tune(s: Socket): Socket { try { s.receiveBufferSize = 2 * 1024 * 1024; s.tcpNoDelay = true } catch (e: Exception) { }; return s }
+    override fun createSocket(): Socket = tune(base.createSocket())
+    override fun createSocket(host: String?, port: Int): Socket = tune(base.createSocket(host, port))
+    override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket = tune(base.createSocket(host, port, localHost, localPort))
+    override fun createSocket(host: InetAddress?, port: Int): Socket = tune(base.createSocket(host, port))
+    override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket = tune(base.createSocket(address, port, localAddress, localPort))
+}
+
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
+    companion object {
+        /** True while something is playing: background downloads wait so they don't steal bandwidth. */
+        @Volatile var playing = false
+    }
     private lateinit var player: ExoPlayer
     private lateinit var view: PlayerView
     private lateinit var info: LinearLayout
@@ -83,6 +102,13 @@ class PlayerActivity : Activity() {
     private var aspectMode = 0
     private val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 
+    /** "fast" starts quickest, "max" waits longest but stutters least; "balanced" is the default. */
+    private var bufferLevel = "balanced"
+    private var rebuffers = 0
+    private var firstRebufferAt = 0L
+    private var wasReady = false
+    private var autoSwitchedToHls = false
+
     private val isLive get() = kind == "live"
     private val seekable get() = !isLive
 
@@ -98,23 +124,29 @@ class PlayerActivity : Activity() {
         tz = p.optString("tz").ifEmpty { null }
         autoplayNext = p.optBoolean("autoplayNext", true)
         countdownSecs = p.optInt("countdown", 10)
+        bufferLevel = p.optString("buffer", "balanced")
         buildUi()
 
         keepNetworkAwake()
         // One pooled HTTP client: connections are kept alive and reused, so segments and channel
         // changes don't pay for a new connection each time.
         val client = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true).followRedirects(true).followSslRedirects(true)
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .socketFactory(BigBufferSockets)
             .build()
         val http = OkHttpDataSource.Factory(client).setUserAgent(USER_AGENT)
+        // How long to hold before starting, and before resuming after a stall. Longer = fewer repeat stutters.
+        val (startMs, resumeMs) = when (bufferLevel) { "fast" -> 1000 to 2500; "max" -> 4000 to 9000; else -> 2000 to 5000 }
+        // Cap the buffer by memory: a Firestick has little RAM, and an oversized buffer causes stutter of its own.
+        val memMb = (getSystemService(ACTIVITY_SERVICE) as ActivityManager).largeMemoryClass
+        val capBytes = (memMb / 3).coerceIn(32, 96) * 1024 * 1024
         val load = DefaultLoadControl.Builder()
-            // Start fast (1.5 s), then build a deep buffer (up to 2 minutes) so Wi-Fi dips don't show.
-            // After a stall, wait for 4 s of media before resuming so it doesn't stutter repeatedly.
-            .setBufferDurationsMs(if (kind == "live") 20000 else 30000, 120000, 1500, 4000)
+            .setBufferDurationsMs(if (isLive) 15000 else 30000, if (isLive) 45000 else 75000, startMs, resumeMs)
+            .setTargetBufferBytes(capBytes)
             .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(if (kind == "live") 0 else 15000, false)
+            .setBackBuffer(if (isLive) 0 else 10000, false)
             .build()
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(this, renderers)
@@ -279,7 +311,11 @@ class PlayerActivity : Activity() {
         setStatus(null, true)
         val url = urlFor(it, fallback) ?: run { setStatus("You're signed out. Go back and sign in again.", false); return }
         val item = MediaItem.Builder().setUri(url)
-        if (isLive) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(8000).setMaxPlaybackSpeed(1.02f).build())
+        // HLS live: sit a little behind the live edge so there's always a few seconds already downloaded.
+        if (isLive) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(when (bufferLevel) { "fast" -> 6000L; "max" -> 15000L; else -> 10000L })
+            .setMinPlaybackSpeed(0.98f).setMaxPlaybackSpeed(1.02f).build())
+        wasReady = false
         ui.removeCallbacks(stallCheck)
         player.setMediaItem(item.build())
         player.prepare()
@@ -311,9 +347,10 @@ class PlayerActivity : Activity() {
                 Player.STATE_BUFFERING -> {
                     setStatus(if (retries > 0) "Reconnecting…" else null, true)
                     ui.removeCallbacks(stallCheck)
-                    ui.postDelayed(stallCheck, if (isLive) 10000L else 20000L)
+                    ui.postDelayed(stallCheck, if (isLive) 7000L else 15000L)
+                    if (wasReady) onRebuffer()
                 }
-                Player.STATE_READY -> { retries = 0; ui.removeCallbacks(stallCheck); setStatus(null, false) }
+                Player.STATE_READY -> { retries = 0; wasReady = true; ui.removeCallbacks(stallCheck); setStatus(null, false) }
                 Player.STATE_ENDED -> onEnded()
                 else -> {}
             }
@@ -322,12 +359,31 @@ class PlayerActivity : Activity() {
         override fun onPlayerError(error: PlaybackException) = handleError(error)
     }
 
+    /**
+     * A raw MPEG-TS live stream arrives in real time, so the player can only ever be a second or two ahead.
+     * If it keeps stalling, switch this session to HLS, which lets the player keep several seconds in hand.
+     */
+    private fun onRebuffer() {
+        val now = System.currentTimeMillis()
+        if (now - firstRebufferAt > 120_000L) { firstRebufferAt = now; rebuffers = 0 }
+        rebuffers++
+        if (isLive && liveFormat == "ts" && !usingFallback && !autoSwitchedToHls && rebuffers >= 2) {
+            autoSwitchedToHls = true; liveFormat = "m3u8"; rebuffers = 0
+            setStatus("Switching to a steadier stream…", true)
+            playCurrent(0.0, false)
+        }
+    }
+
     private fun handleError(e: PlaybackException) {
         val code = e.errorCode
         val network = code in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
         val format = code in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
         if (code == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { player.seekToDefaultPosition(); player.prepare(); return }
         // Live/catch-up: try the other stream format once (.ts ↔ .m3u8).
+        // If the automatic switch to HLS doesn't work for this provider, go back to MPEG-TS for good.
+        if (autoSwitchedToHls && liveFormat == "m3u8" && (format || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) {
+            liveFormat = "ts"; playCurrent(0.0, false); return
+        }
         if ((isLive || kind == "catchup") && !usingFallback && (format || code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) {
             playCurrent(0.0, true); return
         }
@@ -469,8 +525,10 @@ class PlayerActivity : Activity() {
         finish()
     }
 
-    override fun onStop() { super.onStop(); if (!isFinishing) player.pause() }
+    override fun onStart() { super.onStart(); playing = true }
+    override fun onStop() { super.onStop(); playing = false; if (!isFinishing) player.pause() }
     override fun onDestroy() {
+        playing = false
         releaseNetwork()
         ui.removeCallbacksAndMessages(null)
         io.shutdownNow()

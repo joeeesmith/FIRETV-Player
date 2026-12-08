@@ -63,7 +63,7 @@
   }
 
   // ───────────── State & persistence ─────────────
-  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', liveTab: null, liveSub: null };
+  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', buffer: 'balanced', liveTab: null, liveSub: null };
   function loadJSON(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   var S = {
     settings: Object.assign({}, DEFAULTS, loadJSON('settings', {})),
@@ -424,6 +424,7 @@
   }
   function launch(payload) {
     if (!A) { toast('Playback needs the Fire TV app'); return; }
+    payload.buffer = S.settings.buffer || 'balanced';
     A.play(JSON.stringify(payload));
   }
   window.tvPlaybackDone = function (res) {
@@ -1041,6 +1042,8 @@
     var f = S.settings.filter;
     var items = [
       { l: 'Account', d: A && A.connection() ? JSON.parse(A.connection()).username + '  ·  ' + JSON.parse(A.connection()).server : '', v: (S.account && S.account.status) || '' },
+      { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
+      { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick can download from your provider (about 10 seconds)', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
       { l: 'Screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(S.settings.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); S.settings.size = ids[(ids.indexOf(sizeOf(S.settings.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
       { l: 'Appearance', d: 'Dark, light or greyscale', v: { dark: 'Dark', light: 'Light', grey: 'Greyscale' }[S.settings.theme || 'dark'], act: function () { var order = ['dark', 'light', 'grey']; S.settings.theme = order[(order.indexOf(S.settings.theme || 'dark') + 1) % 3]; saveSettings(); applyTheme(); } },
       { l: 'Refresh library now', d: S.raw.live ? 'Last updated ' + ago(S.raw.live.cachedAt) : '', v: S.refreshing ? 'Updating…' : '', act: function () { refreshAll(true); } },
@@ -1104,6 +1107,37 @@
         pickSize(el, function () { el.classList.add('hidden'); el.innerHTML = ''; S.loginOpen = false; startApp(true); });
       });
     }
+  }
+
+  var BUFFERS = [
+    { id: 'fast', label: 'Fast start', d: 'Channels open quickest. Best on a fast, wired connection.' },
+    { id: 'balanced', label: 'Balanced', d: 'Recommended. Holds a few seconds in hand before playing.' },
+    { id: 'max', label: 'Maximum', d: 'Fewest stutters: waits longer to start and keeps more in hand. Best on busy Wi-Fi.' },
+  ];
+  function bufIdx() { var i = BUFFERS.map(function (b) { return b.id; }).indexOf(S.settings.buffer); return i < 0 ? 1 : i; }
+
+  function runSpeedTest() {
+    if (!A || !A.speedTest) { toast('Speed test needs the Fire TV app'); return; }
+    if (S.speedBusy) return;
+    var movies = (S.raw.movie && S.raw.movie.items) || [];
+    var film = movies.filter(function (m) { return m.ext; })[0];
+    var live = ((S.raw.live && S.raw.live.items) || [])[0];
+    if (!film && !live) { toast('Load your channels first'); return; }
+    S.speedBusy = true; S.speed = { v: 'Testing…', d: 'Downloading from your provider for about 10 seconds' };
+    if (S.section === 'settings') { var i0 = Z.settings && Z.settings.index; render(); focusZone('settings', i0); }
+    nativeCall('speedTest', film ? 'movie' : 'live', String(film ? film.id : live.id), film ? film.ext : '').then(function (r) {
+      S.speedBusy = false;
+      if (!r || r.error) { S.speed = { v: 'Failed', d: (r && r.error && r.error.message) || 'Couldn’t reach your provider. Try again.' }; }
+      else {
+        var m = r.mbps, v = (m >= 10 ? Math.round(m) : m.toFixed(1)) + ' Mbps', d;
+        if (r.kind !== 'movie') d = 'Measured on a live channel, so this is only that channel’s bitrate. Load Movies and test again for a true figure.';
+        else if (m < 8) d = 'Too slow for smooth HD. Buffering is likely from your connection: try an Ethernet adapter, 5 GHz Wi-Fi, or move the router closer. Set Buffering protection to Maximum.';
+        else if (m < 20) d = 'OK for HD, tight for 4K or busy evenings. Buffering protection: Maximum will help.';
+        else d = 'Plenty for HD and 4K. Any buffering is most likely your provider’s server, especially at busy times.';
+        S.speed = { v: v, d: d };
+      }
+      if (S.section === 'settings') { var i = Z.settings && Z.settings.index; render(); focusZone('settings', i); }
+    });
   }
 
   /** Asked once you sign in: how big should everything be? Moving between choices previews them live. */

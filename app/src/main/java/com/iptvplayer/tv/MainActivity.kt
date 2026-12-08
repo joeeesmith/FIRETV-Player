@@ -134,8 +134,9 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); web.onResume() }
-    override fun onPause() { web.onPause(); super.onPause() }
+    // While the player is up, freeze the menu's JavaScript timers and rendering so the Firestick's CPU goes to video.
+    override fun onResume() { super.onResume(); web.onResume(); web.resumeTimers() }
+    override fun onPause() { web.onPause(); web.pauseTimers(); super.onPause() }
     override fun onDestroy() { web.destroy(); super.onDestroy() }
 }
 
