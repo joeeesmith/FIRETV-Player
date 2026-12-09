@@ -609,7 +609,10 @@
     toggleFavourite(lib, kind, id, name, artwork) {
       const on = !Library.isFavourite(lib, kind, id);
       lib.favourites = lib.favourites.filter((f) => !(f.kind === kind && String(f.id) === String(id)));
-      if (on) lib.favourites.unshift({ kind, id: String(id), name, artwork: artwork || null, addedAt: Date.now() });
+      lib.removed = lib.removed || {};
+      const key = 'f|' + kind + '|' + id;
+      if (on) { lib.favourites.unshift({ kind, id: String(id), name, artwork: artwork || null, addedAt: Date.now() }); delete lib.removed[key]; }
+      else lib.removed[key] = Date.now(); // remembered so other devices remove it too
       return on;
     },
     favourites(lib, kind) { return lib.favourites.filter((f) => f.kind === kind); },
@@ -623,7 +626,10 @@
       if (r.kind === 'episode' && r.seriesId != null) lib.lastEpisodeBySeries[String(r.seriesId)] = r.id;
       return r;
     },
-    remove(lib, kind, id) { lib.history = lib.history.filter((x) => !(x.kind === kind && x.id === String(id))); },
+    remove(lib, kind, id) {
+      lib.history = lib.history.filter((x) => !(x.kind === kind && x.id === String(id)));
+      lib.removed = lib.removed || {}; lib.removed['h|' + kind + '|' + id] = Date.now();
+    },
     continueWatching(lib, limit = 20) {
       const seenSeries = new Set(), out = [];
       for (const r of lib.history) {
@@ -640,14 +646,144 @@
       for (const k of Object.keys(lib.overrides)) if (k.startsWith(p)) out[k.slice(p.length)] = lib.overrides[k];
       return out;
     },
-    setOverride(lib, kind, id, value) { const k = refKey(kind, id); if (value) lib.overrides[k] = value; else delete lib.overrides[k]; },
+    setOverride(lib, kind, id, value) { const k = refKey(kind, id); if (value) lib.overrides[k] = value; else delete lib.overrides[k]; lib.overridesAt = Date.now(); },
     categoryOverridesFor(lib, kind) {
       const out = {}, p = `cat:${kind}:`;
       for (const k of Object.keys(lib.overrides)) if (k.startsWith(p)) out[k.slice(p.length)] = lib.overrides[k];
       return out;
     },
-    setCategoryOverride(lib, kind, catId, value) { const k = `cat:${kind}:${catId}`; if (value) lib.overrides[k] = value; else delete lib.overrides[k]; },
+    setCategoryOverride(lib, kind, catId, value) { const k = `cat:${kind}:${catId}`; if (value) lib.overrides[k] = value; else delete lib.overrides[k]; lib.overridesAt = Date.now(); },
+    /** Saved preference shared between devices (teams, theme, buffering). Newest change wins. */
+    setPref(lib, key, value) { lib.prefs = lib.prefs || {}; lib.prefs[key] = { v: value, t: Date.now() }; },
   };
+
+  // ───────────────────────────── Sync between devices (Firestore REST) ─────────────────────────────
+  // Each household has a long random "space" key; its document holds favourites, watch history and shared
+  // preferences. Devices merge rather than overwrite: newest change per item wins, removals are remembered.
+  const Sync = (function () {
+    const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const HISTORY_MAX = 400, REMOVED_MAX_AGE = 120 * 86400000;
+    const rand = (n, chars) => {
+      const c = (typeof crypto !== 'undefined' && crypto.getRandomValues) ? crypto : require('crypto').webcrypto;
+      const a = new Uint8Array(n); c.getRandomValues(a);
+      return Array.from(a, (x) => chars[x % chars.length]).join('');
+    };
+    const newSpace = () => rand(40, 'abcdefghijklmnopqrstuvwxyz0123456789');
+    const newCode = () => rand(8, CODE_CHARS);
+    const formatCode = (c) => String(c || '').slice(0, 4) + '-' + String(c || '').slice(4);
+    const cleanCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    /** Only what's worth sharing; no passwords or server details ever leave the device. */
+    function payload(lib) {
+      const L = Library.normalize(lib);
+      return { v: 1, favourites: L.favourites, history: L.history.slice(0, HISTORY_MAX), removed: L.removed || {},
+        overrides: L.overrides || {}, overridesAt: L.overridesAt || 0, prefs: L.prefs || {} };
+    }
+    const fkey = (f) => f.kind + '|' + f.id;
+
+    /** Merge two payloads/libraries. Pure: returns a new object. */
+    function merge(a, b) {
+      a = a || {}; b = b || {};
+      const now = Date.now();
+      const removed = {};
+      for (const src of [a.removed || {}, b.removed || {}]) for (const k of Object.keys(src)) {
+        if (now - src[k] < REMOVED_MAX_AGE && (!removed[k] || src[k] > removed[k])) removed[k] = src[k];
+      }
+      const favs = new Map();
+      for (const f of [...(a.favourites || []), ...(b.favourites || [])]) {
+        const k = fkey(f), cur = favs.get(k);
+        if (!cur || (f.addedAt || 0) > (cur.addedAt || 0)) favs.set(k, f);
+      }
+      const favourites = [...favs.values()].filter((f) => !(removed['f|' + fkey(f)] > (f.addedAt || 0)))
+        .sort((x, y) => (y.addedAt || 0) - (x.addedAt || 0));
+      for (const f of favourites) delete removed['f|' + fkey(f)];
+      const hist = new Map();
+      for (const r of [...(a.history || []), ...(b.history || [])]) {
+        const k = fkey(r), cur = hist.get(k);
+        if (!cur || (r.updatedAt || 0) > (cur.updatedAt || 0)) hist.set(k, r);
+      }
+      const history = [...hist.values()].filter((r) => !(removed['h|' + fkey(r)] > (r.updatedAt || 0)))
+        .sort((x, y) => (y.updatedAt || 0) - (x.updatedAt || 0)).slice(0, HISTORY_MAX);
+      const lastEpisodeBySeries = {};
+      for (const r of history.slice().reverse()) if (r.kind === 'episode' && r.seriesId != null) lastEpisodeBySeries[String(r.seriesId)] = r.id;
+      const useA = (a.overridesAt || 0) >= (b.overridesAt || 0);
+      const prefs = {};
+      for (const src of [a.prefs || {}, b.prefs || {}]) for (const k of Object.keys(src)) if (!prefs[k] || src[k].t > prefs[k].t) prefs[k] = src[k];
+      return { v: 1, favourites, history, removed, lastEpisodeBySeries,
+        overrides: (useA ? a.overrides : b.overrides) || {}, overridesAt: Math.max(a.overridesAt || 0, b.overridesAt || 0), prefs };
+    }
+    /** Fold a merged result back into a local library object (keeps local-only fields). */
+    function apply(lib, m) {
+      Object.assign(lib, { favourites: m.favourites, history: m.history, removed: m.removed, lastEpisodeBySeries: m.lastEpisodeBySeries,
+        overrides: m.overrides, overridesAt: m.overridesAt, prefs: m.prefs });
+      return lib;
+    }
+    const sameData = (x, y) => JSON.stringify(payload(x)) === JSON.stringify(payload(y));
+
+    class Client {
+      constructor(cfg, fetchImpl) {
+        this.cfg = cfg; this.fetch = fetchImpl || ((...x) => fetch(...x));
+        this.base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents`;
+      }
+      url(path, q) { return `${this.base}/${path}?key=${encodeURIComponent(this.cfg.apiKey)}${q ? '&' + q : ''}`; }
+      async req(method, url, body) {
+        const res = await this.fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+        let json = null; try { json = await res.json(); } catch (e) {}
+        return { status: res.status, json };
+      }
+      /** → { data, updateTime } or null when the space doesn't exist yet. */
+      async getSpace(space) {
+        const r = await this.req('GET', this.url('spaces/' + space));
+        if (r.status === 404) return null;
+        if (r.status !== 200) throw new Error('Sync server error (' + r.status + ')');
+        const f = (r.json && r.json.fields) || {};
+        let data = null; try { data = JSON.parse((f.data && f.data.stringValue) || 'null'); } catch (e) {}
+        return { data, updateTime: r.json.updateTime };
+      }
+      /** Writes only if nobody else wrote since updateTime (null = must not exist). Returns false on a clash. */
+      async putSpace(space, data, updateTime) {
+        const pre = updateTime ? 'currentDocument.updateTime=' + encodeURIComponent(updateTime) : 'currentDocument.exists=false';
+        const r = await this.req('PATCH', this.url('spaces/' + space, pre), { fields: { data: { stringValue: JSON.stringify(data) }, updatedAt: { integerValue: String(Date.now()) } } });
+        if (r.status === 200) return true;
+        if (r.status === 400 || r.status === 409 || r.status === 412 || r.status === 404) return false;
+        throw new Error('Sync server error (' + r.status + ')');
+      }
+      async createCode(space) {
+        for (let i = 0; i < 4; i++) {
+          const code = newCode();
+          const r = await this.req('POST', this.url('pairs', 'documentId=' + code), { fields: { space: { stringValue: space }, expires: { timestampValue: new Date(Date.now() + 15 * 60000).toISOString() } } });
+          if (r.status === 200) return code;
+          if (r.status !== 409) throw new Error('Couldn\'t create a code (' + r.status + ')');
+        }
+        throw new Error('Couldn\'t create a code');
+      }
+      /** → the space key for a valid code, or null if it's wrong or expired. */
+      async redeemCode(code) {
+        code = cleanCode(code);
+        if (code.length !== 8) return null;
+        const r = await this.req('GET', this.url('pairs/' + code));
+        if (r.status !== 200) return null;
+        const sp = r.json && r.json.fields && r.json.fields.space && r.json.fields.space.stringValue;
+        this.req('DELETE', this.url('pairs/' + code)).catch(() => {});
+        return sp || null;
+      }
+    }
+
+    /** Pull, merge, push (retrying if another device wrote at the same moment). Mutates lib. → { changedLocal } */
+    async function run(client, space, lib) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const remote = await client.getSpace(space);
+        const merged = merge(payload(lib), remote && remote.data);
+        const changedLocal = !sameData(lib, merged);
+        if (remote && sameData(remote.data || {}, merged)) { apply(lib, merged); return { changedLocal }; }
+        if (await client.putSpace(space, payload(merged), remote && remote.updateTime)) { apply(lib, merged); return { changedLocal }; }
+      }
+      throw new Error('Sync is busy — try again in a moment');
+    }
+
+    return { CONFIG: { projectId: 'fire-tv-73d63', apiKey: 'AIzaSyBzdwEn8AyIp-TrYr3p5QfLUNm_lb9r5Vo' }, Client, newSpace, newCode, formatCode, cleanCode, payload, merge, apply, run,
+      configured() { return !!(this.CONFIG.projectId && this.CONFIG.apiKey); } };
+  })();
 
   const Episodes = {
     next(details, ep) { const i = details.episodes.findIndex((e) => e.id === ep.id); return i >= 0 && i + 1 < details.episodes.length ? details.episodes[i + 1] : null; },
@@ -951,7 +1087,7 @@
     // filter & sections
     DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
     // user library
-    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities,
+    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities, Sync,
     redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
     liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };

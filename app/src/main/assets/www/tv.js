@@ -84,8 +84,50 @@
     S.seriesCache = {}; list.forEach(function (d) { S.seriesCache[d.seriesId] = d; });
     try { localStorage.setItem('seriesCache', JSON.stringify(S.seriesCache)); } catch (e) { localStorage.removeItem('seriesCache'); }
   }
-  var saveLib = function () { save('library', S.lib, 600); };
-  var saveSettings = function () { save('settings', S.settings, 200); };
+  var saveLib = function () { save('library', S.lib, 600); scheduleSync(); };
+  // Teams, theme and buffering are shared with your other devices when sync is on.
+  var SHARED_PREFS = ['teams', 'theme', 'buffer'];
+  var saveSettings = function () {
+    save('settings', S.settings, 200);
+    var changed = false;
+    SHARED_PREFS.forEach(function (k) {
+      var cur = S.lib.prefs && S.lib.prefs[k];
+      if (S.settings[k] !== undefined && (!cur || JSON.stringify(cur.v) !== JSON.stringify(S.settings[k]))) { C.Library.setPref(S.lib, k, S.settings[k]); changed = true; }
+    });
+    if (changed) saveLib();
+  };
+
+  // ───────────── Sync with your other devices ─────────────
+  S.sync2 = loadJSON('sync', null) || { space: null, last: 0 };
+  var syncTimer = null;
+  function scheduleSync(ms) { if (!S.sync2 || !S.sync2.space) return; clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncNow(); }, ms || 4000); }
+  function syncNow(manual) {
+    var st = S.sync2;
+    if (!st || !st.space || !C.Sync.configured() || st.busy) return Promise.resolve();
+    st.busy = true; st.error = null;
+    var before = JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]);
+    return C.Sync.run(new C.Sync.Client(C.Sync.CONFIG, function (u, o) { return fetch(u, o); }), st.space, S.lib).then(function (r) {
+      st.last = Date.now(); localStorage.setItem('sync', JSON.stringify({ space: st.space, last: st.last }));
+      if (r.changedLocal) {
+        SHARED_PREFS.forEach(function (k) { var p = S.lib.prefs && S.lib.prefs[k]; if (p && JSON.stringify(p.v) !== JSON.stringify(S.settings[k])) S.settings[k] = p.v; });
+        save('settings', S.settings, 200); save('library', S.lib, 600); S.teamMatches = null; applyTheme();
+        if (before !== JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]) && typeof rebuildAll === 'function') rebuildAll();
+        refreshVisibleAfterSync();
+      }
+    }, function (e) { st.error = (e && e.message) || 'Sync failed'; }).then(function () {
+      st.busy = false;
+      if (S.syncPanel) S.syncPanel();
+    });
+  }
+  /** Redraw Home / Favourites with the synced data without moving focus away from where you are. */
+  function refreshVisibleAfterSync() {
+    if (S.loginOpen || S.serversOpen || S.syncOpen || !(S.section === 'home' || S.section === 'favourites')) return;
+    var zone = cur, idx = Z[cur] && Z[cur].index;
+    render();
+    if (zone === 'rail' || !Z[zone]) focusZone('rail'); else focusZone(zone, idx || 0);
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) scheduleSync(800); });
+  setInterval(function () { if (!document.hidden) syncNow(); }, 120000);
   for (var k in { live: 1, movie: 1, series: 1 }) S.sec[k] = C.buildSection(k, [], [], { filter: new C.ContentFilter() });
 
   var toastT;
@@ -1046,6 +1088,7 @@
     var nb = S.servers ? S.servers.length - 1 : 0;
     var items = [
       { l: 'Account', d: (conn ? conn.username : '') + cons, v: acc.status || '' },
+      { l: 'Sync devices', d: !C.Sync.configured() ? 'Not available in this version' : S.sync2.space ? (S.sync2.error ? S.sync2.error : S.sync2.last ? 'Synced ' + agoText(S.sync2.last) + '. Favourites, Continue Watching and teams match your Mac.' : 'On') : 'Keep favourites, Continue Watching and teams the same as your Mac', v: S.sync2.space ? 'On' : 'Set up', act: openSync },
       { l: 'Server addresses', d: nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.', v: nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add', act: openServers },
       { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
       { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick can download from your provider (about 10 seconds)', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
@@ -1058,7 +1101,7 @@
       { l: 'Live stream format', d: 'If a channel fails, the other format is tried automatically', v: S.settings.liveFormat === 'ts' ? 'MPEG-TS' : 'HLS', act: function () { S.settings.liveFormat = S.settings.liveFormat === 'ts' ? 'm3u8' : 'ts'; saveSettings(); } },
       { l: 'Autoplay next episode', d: '', v: S.settings.autoplayNext ? 'On' : 'Off', act: function () { S.settings.autoplayNext = !S.settings.autoplayNext; saveSettings(); } },
       { l: 'Update TV guide', d: 'Used by Match Finder (refreshes itself every 6 hours)', v: '', act: function () { toast('Updating TV guide…'); fetch('/guide/refresh').then(function (r) { return r.json(); }).then(function (j) { toast(j.error ? (j.error.message || 'Failed') : 'TV guide updated'); S.teamMatches = null; }); } },
-      { l: 'Clear history', d: S.lib.history.length + ' items', v: '', act: function () { S.lib.history = []; S.lib.lastEpisodeBySeries = {}; saveLib(); toast('History cleared'); } },
+      { l: 'Clear history', d: S.lib.history.length + ' items', v: '', act: function () { S.lib.removed = S.lib.removed || {}; S.lib.history.forEach(function (r) { S.lib.removed['h|' + r.kind + '|' + r.id] = Date.now(); }); S.lib.history = []; S.lib.lastEpisodeBySeries = {}; saveLib(); toast('History cleared'); } },
       { l: 'Reset hidden/shown corrections', d: Object.keys(S.lib.overrides).length + ' corrections', v: '', act: function () { S.lib.overrides = {}; saveLib(); rebuildAll(); toast('Reset'); } },
       { l: 'Sign out', d: 'Removes your login from this device', v: '', act: signOut },
       { l: 'About', d: 'IPTV Player ' + (A ? A.version() : '') + ' — media player only; no content is included.', v: '' },
@@ -1068,7 +1111,7 @@
     var els = [].slice.call(list.children);
     listZone('settings', els, { index: Z.settings ? Z.settings.index : 0, exits: { left: 'rail' },
       scroll: function (e) { list.scrollTop = Math.max(0, e.offsetTop - list.clientHeight * 0.4); },
-      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings') { render(); focusZone('settings', i); } } } });
+      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings' && !S.serversOpen && !S.syncOpen) { render(); focusZone('settings', i); } } } });
     S.contentZone = 'settings';
   }
   function applyFilter() { saveSettings(); rebuildAll(); renderRail(); toast('Filter updated'); }
@@ -1143,6 +1186,69 @@
       }
       if (S.section === 'settings') { var i = Z.settings && Z.settings.index; render(); focusZone('settings', i); }
     });
+  }
+
+  function agoText(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; }
+
+  /** Sync devices: join with a code from the Mac, start a new sync, show a code for another device, or turn off. */
+  function openSync() {
+    if (!C.Sync.configured()) { toast('Sync isn’t available in this version'); return; }
+    var el = $('#login'), back = Z.settings ? Z.settings.index : 0, msg = '', code = null, busy = false;
+    S.syncOpen = true; el.classList.remove('hidden');
+    function close() { S.syncOpen = false; S.syncPanel = null; el.classList.add('hidden'); el.innerHTML = ''; delete Z.sync; render(); focusZone('settings', back); }
+    S.backStack.push(close);
+    function client() { return new C.Sync.Client(C.Sync.CONFIG, function (u, o) { return fetch(u, o); }); }
+    function paint(fi) {
+      var st = S.sync2, on = !!st.space, html = '<div class="login-card srv-card"><div class="login-brand"><div class="logo-mark">' + LOGO + '</div><b>SYNC DEVICES</b></div>';
+      var acts = [];
+      if (!on) {
+        html += '<div class="sub">Keep favourites, Continue Watching and your teams the same on this Firestick and your Mac. On the Mac, open Settings → Sync devices and choose Show a code, then type it here.</div>' +
+          '<div class="field f"><label>Code from your Mac</label><input id="synccode" placeholder="K7Q2-9XMB" maxlength="9" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>';
+        acts = ['input', 'join', 'start', 'done'];
+        html += '<div id="srverr">' + msg + '</div><div class="sync-btns"><div class="btn primary f">' + (busy === 'join' ? 'Joining…' : 'Join with this code') + '</div>' +
+          '<div class="btn f">' + (busy === 'start' ? 'Starting…' : 'Start a new sync on this Firestick') + '</div><div class="btn f">Done</div></div>';
+      } else {
+        html += '<div class="sub">' + (st.error ? esc(st.error) : st.busy ? 'Syncing…' : st.last ? 'Last synced ' + agoText(st.last) + '.' : 'Not synced yet.') + ' Your IPTV login and password are never synced.</div>' +
+          (code ? '<div class="sub" style="margin-top:1rem">On the other device, choose Join and enter this code (works for 15 minutes):</div><div style="font-size:4.4rem;font-weight:800;letter-spacing:.6rem;color:var(--accent);margin:.6rem 0 1rem">' + esc(C.Sync.formatCode(code)) + '</div>' : '') +
+          '<div id="srverr">' + msg + '</div><div class="sync-btns">' +
+          '<div class="btn primary f">Sync now</div><div class="btn f">' + (busy === 'code' ? 'Making a code…' : 'Show a code for another device') + '</div>' +
+          '<div class="btn f">Turn off sync on this Firestick</div><div class="btn f">Done</div></div>';
+        acts = ['now', 'code', 'off', 'done'];
+      }
+      el.innerHTML = html + '</div>';
+      var els = [].slice.call(el.querySelectorAll('.f')), inp = $('#synccode');
+      if (inp) inp.onEnterKey = join;
+      listZone('sync', els, { index: Math.min(fi || 0, els.length - 1), ok: function (i) {
+        var a = acts[i];
+        if (a === 'input') inp.focus(); else if (a === 'join') join(); else if (a === 'start') start(); else if (a === 'done') close();
+        else if (a === 'now') { syncNow(true); paint(i); }
+        else if (a === 'code') makeCode();
+        else if (a === 'off') { S.sync2 = { space: null, last: 0 }; localStorage.setItem('sync', JSON.stringify(S.sync2)); code = null; msg = ''; toast('Sync turned off on this Firestick'); paint(0); }
+      } });
+      focusZone('sync', Math.min(fi || 0, els.length - 1));
+    }
+    function join() {
+      var v = ($('#synccode') || {}).value || ''; if (busy) return;
+      if (C.Sync.cleanCode(v).length !== 8) { msg = '<div class="err"><b>Codes have 8 letters and numbers, like K7Q2-9XMB.</b></div>'; paint(0); return; }
+      busy = 'join'; msg = ''; paint(1);
+      client().redeemCode(v).then(function (space) {
+        busy = false;
+        if (!space) { msg = '<div class="err"><b>That code is wrong or has expired.</b>Make a new one on your Mac.</div>'; paint(0); return; }
+        S.sync2 = { space: space, last: 0 }; localStorage.setItem('sync', JSON.stringify(S.sync2));
+        return syncNow(true).then(function () { toast('Synced with your Mac'); paint(0); });
+      }, function () { busy = false; msg = '<div class="err"><b>Couldn’t reach the sync service.</b>Check the internet connection.</div>'; paint(1); });
+    }
+    function start() {
+      if (busy) return; busy = 'start'; paint(2);
+      S.sync2 = { space: C.Sync.newSpace(), last: 0 }; localStorage.setItem('sync', JSON.stringify(S.sync2));
+      syncNow(true).then(function () { busy = false; paint(1); makeCode(); });
+    }
+    function makeCode() {
+      if (busy) return; busy = 'code'; paint(1);
+      client().createCode(S.sync2.space).then(function (c) { busy = false; code = c; msg = ''; paint(1); }, function () { busy = false; msg = '<div class="err"><b>Couldn’t make a code.</b>Check the internet connection.</div>'; paint(1); });
+    }
+    S.syncPanel = function () { if (S.syncOpen && !busy) paint(Z.sync ? Z.sync.index : 0); };
+    paint(0);
   }
 
   /** Fresh account (connections in use) and server list for Settings, at most every 30 seconds. */
@@ -1262,6 +1368,7 @@
       renderRail();
       if (S.section === 'home' && !S.inDetail && cur === 'home') { var i = Z.home.index; render(); focusZone('home', i); }
       if (A && A.warmGuide) A.warmGuide();
+      scheduleSync(1500);
       if (['live', 'movie', 'series'].some(stale)) setTimeout(function () { refreshAll(false); }, 4000);
       if (A) nativeCall('account').then(function (r) { if (r.account) { S.account = r.account; save('account', r.account, 0); } });
     });
