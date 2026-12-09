@@ -7,6 +7,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.widget.Toast
 import org.json.JSONObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -109,6 +111,32 @@ class Bridge(private val act: MainActivity) {
         Servers.clear(act)
         clearCache()
         Guide.clear(act)
+    }
+
+    // ───────── Device sync ─────────
+
+    private val syncHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder().connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    /**
+     * Sync requests go out from here rather than from the web page, so browser security rules (CORS) can never
+     * block them. Only the sync database's address is allowed.
+     */
+    @JavascriptInterface fun syncHttp(method: String, url: String, body: String, cb: String) {
+        io.execute {
+            val r = try {
+                if (!url.startsWith("https://firestore.googleapis.com/")) throw IllegalArgumentException("Not allowed")
+                val media = "application/json; charset=utf-8".toMediaType()
+                val reqBody = if (method == "GET" || method == "DELETE") null else body.toRequestBody(media)
+                val req = okhttp3.Request.Builder().url(url).method(method, reqBody).build()
+                syncHttpClient.newCall(req).execute().use { res ->
+                    JSONObject().put("status", res.code).put("body", res.body?.string() ?: "")
+                }
+            } catch (e: Throwable) { JSONObject().put("status", 0).put("error", e.javaClass.simpleName + ": " + (e.message ?: "")) }
+            act.callJs(cb, r.toString())
+        }
     }
 
     // ───────── Backup servers ─────────

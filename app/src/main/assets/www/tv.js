@@ -98,6 +98,15 @@
   };
 
   // ───────────── Sync with your other devices ─────────────
+  /** Sync requests go through the app itself (not the web page), so browser security rules can't block them. */
+  function syncFetch(u, o) {
+    o = o || {};
+    if (!A || !A.syncHttp) return fetch(u, o);
+    return nativeCall('syncHttp', o.method || 'GET', u, o.body || '').then(function (r) {
+      if (!r || !r.status) throw new Error('No connection to the sync service (' + ((r && r.error) || 'unknown') + ')');
+      return { status: r.status, json: function () { return Promise.resolve(r.body ? JSON.parse(r.body) : null); } };
+    });
+  }
   S.sync2 = loadJSON('sync', null) || { space: null, last: 0 };
   var syncTimer = null;
   function scheduleSync(ms) { if (!S.sync2 || !S.sync2.space) return; clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncNow(); }, ms || 4000); }
@@ -106,7 +115,7 @@
     if (!st || !st.space || !C.Sync.configured() || st.busy) return Promise.resolve();
     st.busy = true; st.error = null;
     var before = JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]);
-    return C.Sync.run(new C.Sync.Client(C.Sync.CONFIG, function (u, o) { return fetch(u, o); }), st.space, S.lib).then(function (r) {
+    return C.Sync.run(new C.Sync.Client(C.Sync.CONFIG, syncFetch), st.space, S.lib).then(function (r) {
       st.last = Date.now(); localStorage.setItem('sync', JSON.stringify({ space: st.space, last: st.last }));
       if (r.changedLocal) {
         SHARED_PREFS.forEach(function (k) { var p = S.lib.prefs && S.lib.prefs[k]; if (p && JSON.stringify(p.v) !== JSON.stringify(S.settings[k])) S.settings[k] = p.v; });
@@ -1197,7 +1206,7 @@
     S.syncOpen = true; el.classList.remove('hidden');
     function close() { S.syncOpen = false; S.syncPanel = null; el.classList.add('hidden'); el.innerHTML = ''; delete Z.sync; render(); focusZone('settings', back); }
     S.backStack.push(close);
-    function client() { return new C.Sync.Client(C.Sync.CONFIG, function (u, o) { return fetch(u, o); }); }
+    function client() { return new C.Sync.Client(C.Sync.CONFIG, syncFetch); }
     function paint(fi) {
       var st = S.sync2, on = !!st.space, html = '<div class="login-card srv-card"><div class="login-brand"><div class="logo-mark">' + LOGO + '</div><b>SYNC DEVICES</b></div>';
       var acts = [];
@@ -1236,7 +1245,7 @@
         if (!space) { msg = '<div class="err"><b>That code is wrong or has expired.</b>Make a new one on your Mac.</div>'; paint(0); return; }
         S.sync2 = { space: space, last: 0 }; localStorage.setItem('sync', JSON.stringify(S.sync2));
         return syncNow(true).then(function () { toast('Synced with your Mac'); paint(0); });
-      }, function () { busy = false; msg = '<div class="err"><b>Couldn’t reach the sync service.</b>Check the internet connection.</div>'; paint(1); });
+      }, function (e) { busy = false; msg = '<div class="err"><b>Couldn’t reach the sync service.</b>' + esc((e && e.message) || '') + '</div>'; paint(1); });
     }
     function start() {
       if (busy) return; busy = 'start'; paint(2);
@@ -1245,7 +1254,7 @@
     }
     function makeCode() {
       if (busy) return; busy = 'code'; paint(1);
-      client().createCode(S.sync2.space).then(function (c) { busy = false; code = c; msg = ''; paint(1); }, function () { busy = false; msg = '<div class="err"><b>Couldn’t make a code.</b>Check the internet connection.</div>'; paint(1); });
+      client().createCode(S.sync2.space).then(function (c) { busy = false; code = c; msg = ''; paint(1); }, function (e) { busy = false; msg = '<div class="err"><b>Couldn’t make a code.</b>' + esc((e && e.message) || '') + '</div>'; paint(1); });
     }
     S.syncPanel = function () { if (S.syncOpen && !busy) paint(Z.sync ? Z.sync.index : 0); };
     paint(0);
