@@ -33,7 +33,7 @@
   }
 
   // ───────────── Icons (simple line icons; emoji look messy on TVs) ─────────────
-  var LOGO = '<svg viewBox="0 0 120 120"><rect x="6" y="6" width="108" height="108" rx="26" fill="#D71920"/><ellipse cx="60" cy="30" rx="22" ry="6" fill="none" stroke="#fff" stroke-width="4"/><path d="M48 46 L84 66 L48 86 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/></svg>';
+  var LOGO = '<svg viewBox="0 0 120 120"><rect x="6" y="6" width="108" height="108" rx="26" fill="#C70000"/><ellipse cx="60" cy="30" rx="22" ry="6" fill="none" stroke="#fff" stroke-width="4"/><path d="M48 46 L84 66 L48 86 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/></svg>';
   var ICON = {
     home: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/>',
     live: '<rect x="2" y="6" width="20" height="14" rx="2"/><path d="m8 2 4 4 4-4"/>',
@@ -45,6 +45,8 @@
     heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     play: '<path d="M7 4v16l13-8z" fill="currentColor"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="m5 12.5 4.5 4.5L19 7"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+    restart: '<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/>', list: '<path d="M4 6h12M4 12h12M4 18h8"/><path d="m17 15 4 2.5-4 2.5z" fill="currentColor"/>',
   };
   var icon = function (n) { return '<svg class="i" viewBox="0 0 24 24">' + (ICON[n] || '') + '</svg>'; };
   // Screen size: everything is sized in rem, so one root size scales the whole UI.
@@ -305,7 +307,7 @@
     rows = rows.filter(function (r) { return r.items.length; });
     el.classList.add('rows');
     el.innerHTML = '<div class="rows-inner">' + rows.map(function (r, ri) {
-      return '<div class="row" data-r="' + ri + '">' + (r.title ? '<h2>' + esc(r.title) + (r.count ? ' <span class="c">' + esc(r.count) + '</span>' : '') + '</h2>' : '') +
+      return '<div class="row ' + (r.cls || '') + '" data-r="' + ri + '">' + (r.head || '') + (r.title ? '<h2>' + esc(r.title) + (r.count ? ' <span class="c">' + esc(r.count) + '</span>' : '') + (r.see ? '<span class="see">' + esc(r.see) + '</span>' : '') + '</h2>' : '') +
         '<div class="strip">' + r.items.map(function (it, ci) { return r.render(it, ci); }).join('') + '</div></div>';
     }).join('') + '</div>';
     var inner = el.firstChild;
@@ -324,6 +326,7 @@
       focus: function () {
         var c = cell(); if (!c) return;
         c.classList.add('focus');
+        if (opts.onRow) opts.onRow(ri, colIdx[ri]);
         var rowEl = inner.children[ri], strip = rowEl.querySelector('.strip');
         var stripW = el.clientWidth, x = c.offsetLeft - stripW * 0.08;
         var maxX = Math.max(0, strip.scrollWidth - stripW + 20);
@@ -583,12 +586,77 @@
   }
 
   // ───────────── Home ─────────────
+  // ───────────── Hero: big backdrop, title, pills, round buttons ─────────────
+  function genres(g) { return String(g || '').split(/\s*[,/|]\s*/).map(function (x) { return x.trim(); }).filter(function (x) { return x && x.length < 22; }).slice(0, 3); }
+  function heroText(o) {
+    var meta = [];
+    if (o.rating > 0) meta.push('<span class="star">★ ' + (Math.round(o.rating * 10) / 10) + '</span>');
+    if (o.year) meta.push('<span>' + esc(o.year) + '</span>');
+    if (o.extra) o.extra.forEach(function (x) { meta.push('<span>' + esc(x) + '</span>'); });
+    (o.genres || []).forEach(function (g) { meta.push('<span class="gp">' + esc(g) + '</span>'); });
+    (o.tags || []).forEach(function (g) { meta.push('<span class="gp teal">' + esc(g) + '</span>'); });
+    return (o.kicker ? '<div class="hero-kick"><i></i>' + esc(o.kicker) + '</div>' : '') +
+      '<h1 class="hero-t">' + esc(o.title) + '</h1><div class="hero-meta">' + meta.join('') + '</div>' +
+      '<div class="hero-plot">' + (o.plot ? esc(o.plot) : '') + '</div>';
+  }
+  function roundBtn(b) { return '<div class="rb' + (b.play ? ' play' : '') + (b.on ? ' on' : '') + '">' + icon(b.ic) + '<span class="lb">' + esc(b.label) + '</span></div>'; }
+  function setHeroBg(el, url, fallback) {
+    if (!el) return;
+    if (url) { el.classList.remove('blur'); el.style.backgroundImage = 'url("' + String(url).replace(/"/g, '') + '")'; }
+    else if (fallback) { el.classList.add('blur'); el.style.backgroundImage = 'url("' + String(fallback).replace(/"/g, '') + '")'; }
+  }
+  /** Films like this one: same category first (best rated, newest), topped up with new releases. */
+  function moreLike(kind, it, n) {
+    var sec = S.sec[kind], out = [], seen = {}; seen[it.id] = 1;
+    var add = function (x) { if (!seen[x.id] && !sec.hiddenIds.has(x.id)) { seen[x.id] = 1; out.push(x); } };
+    var same = it.categoryId ? sec.inCategory(it.categoryId).slice() : [];
+    var y = yearOf(it) || new Date().getFullYear();
+    same.sort(function (a, b) { return ((b.rating || 0) - Math.abs(yearOf(b) - y) * .3) - ((a.rating || 0) - Math.abs(yearOf(a) - y) * .3); });
+    same.slice(0, n || 18).forEach(add);
+    if (out.length < 8) newReleases(sec, 30).forEach(function (x) { if (out.length < (n || 18)) add(x); });
+    return out;
+  }
+  function heroPick() {
+    var M = S.sec.movie; if (!M || !M.items.length) return null;
+    var pool = newReleases(M, 60).filter(function (m) { return m.rating >= 6; }).sort(function (a, b) { return (b.rating || 0) - (a.rating || 0); }).slice(0, 8);
+    if (!pool.length) pool = M.recentlyAdded(8);
+    if (!pool.length) return null;
+    var day = Math.floor(Date.now() / 86400e3);
+    S.heroTurn = (S.heroTurn == null ? day : S.heroTurn);
+    return pool[S.heroTurn % pool.length];
+  }
+  function heroInfo(m, cb) {
+    S.vodInfo = S.vodInfo || {};
+    if (S.vodInfo[m.id]) { cb(S.vodInfo[m.id]); return; }
+    api('get_vod_info', { vod_id: m.id }).then(function (r) { var d = C.parseVodInfo(r.data); S.vodInfo[m.id] = d; if (d.ext) m.ext = m.ext || d.ext; cb(d); }, function () { cb({}); });
+  }
+
   function renderHome(main) {
-    var s = screen(main, 'Home', esc(greeting()) + (accountLine() ? '  ·  ' + accountLine() : ''));
+    var s = screen(main, '');
+    var htitle = s.querySelector('.htitle'); if (htitle) htitle.innerHTML = '<div class="home-brand"><div class="b">' + LOGO + '</div>halo <span>play</span></div>';
     var box = document.createElement('div'); box.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column'; s.appendChild(box);
     var L = S.sec.live, M = S.sec.movie, SE = S.sec.series;
     var rows = [];
-    rows.push({ items: [
+    var hero = heroPick();
+    if (hero) {
+      s.classList.add('has-hero');
+      var bg = document.createElement('div'); bg.className = 'hero-bg'; s.insertBefore(bg, s.firstChild);
+      var fav = isFav('movie', hero.id);
+      var cached = S.vodInfo && S.vodInfo[hero.id];
+      var heroBtns = [{ ic: 'play', label: 'Play', play: true }, { ic: 'info', label: 'More info' }, { ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav }];
+      var paintHero = function (d) {
+        d = d || {};
+        var el = s.querySelector('.hero-txt'); if (!el) return;
+        el.innerHTML = heroText({ kicker: (yearOf(hero) >= new Date().getFullYear() ? 'New release' : 'Recently added') + '  ·  ' + greeting(), title: cleanName(hero.name), rating: d.rating || hero.rating, year: yearOf(hero) || d.year,
+          extra: [d.duration ? dur(d.duration) : '', (hero.ext || d.ext || '').toUpperCase()].filter(Boolean), genres: genres(d.genre), plot: d.plot || (cached ? '' : 'Loading…') });
+        setHeroBg(bg, d.backdrop, hero.poster);
+      };
+      rows.push({ cls: 'hero-row', head: '<div class="hero-txt"></div>', items: heroBtns, render: roundBtn,
+        ok: function (b, i) { if (i === 0) playMovie(hero, true); else if (i === 1) openMovie(hero); else { toggleFav('movie', hero.id, hero.name, hero.poster); render(); focusZone('home'); } } });
+      setTimeout(function () { paintHero(cached); if (!cached) heroInfo(hero, function (d) { if (S.section === 'home') paintHero(d); }); }, 0);
+    }
+    if (hero) rows.push({ title: 'More like ' + cleanName(hero.name), items: moreLike('movie', hero, 16), render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id, null, m); }, ok: function (m) { openMovie(m); } });
+    rows.push({ title: 'Browse', items: [
       { go: 'live', ic: 'live', t: 'TV Guide', s: (L.items.length ? L.items.length.toLocaleString() : '…') + ' channels', hl: true },
       { go: 'matches', ic: 'ball', t: 'Match Finder', s: 'Find any game, any channel' },
       { go: 'movies', ic: 'film', t: 'Movies', s: (M.items.length ? M.items.length.toLocaleString() : '…') + ' titles' },
@@ -619,7 +687,10 @@
     if (newM.length) rows.push({ title: 'Recently added movies', items: newM, render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id); }, ok: function (m) { openMovie(m); } });
     var newS = SE.recentlyAdded(20);
     if (newS.length) rows.push({ title: 'Recently updated series', items: newS, render: function (x) { return posterCard(x.cover, x.name, 'series', x.id); }, ok: function (x) { openSeries(x); } });
-    rowsZone('home', box, rows, { exits: { left: 'rail' } });
+    // Continue watching sits straight under the hero.
+    var cwAt = rows.findIndex(function (r) { return r.title === 'Continue watching'; });
+    if (cwAt > 1) rows.splice(hero ? 1 : 0, 0, rows.splice(cwAt, 1)[0]);
+    rowsZone('home', box, rows, { exits: { left: 'rail' }, onRow: function (ri) { var bg = s.querySelector('.hero-bg'); if (bg) bg.classList.toggle('dim', ri > 1); } });
     S.contentZone = 'home';
     if (S.settings.teams.length && !S.teamMatches) loadTeamMatches();
   }
@@ -1010,65 +1081,84 @@
   function closeOverlay() { if (S.backStack.length) S.backStack.pop()(); }
 
   function openMovie(m) {
-    var ov = openOverlay('<div class="detail-bg"></div><div class="detail"><div class="dp poster"><div class="art">' + esc(initials(m.name)) + '</div>' + img(m.poster) + '</div><div class="info"></div></div>');
-    var info = $('.info', ov), d = null;
+    var ov = openOverlay('<div class="hero-bg"></div><div class="detail2"><div class="hero-txt"></div><div class="hero-btns"></div><div class="drows"></div></div>');
+    var d = S.vodInfo && S.vodInfo[m.id] || null, bg = $('.hero-bg', ov), first = true;
+    delete Z.drows; delete Z.dbtn;
+    bg.style.height = '82%';
+    var similar = moreLike('movie', m, 18);
     function paint() {
       var rec = C.Library.record(S.lib, 'movie', m.id), pos = C.resumePosition(rec), fav = isFav('movie', m.id);
-      var meta = [d && d.year, d && d.genre, d && d.duration ? dur(d.duration) : (d && d.durationText), (d && d.rating) || m.rating ? '★ ' + Number((d && d.rating) || m.rating).toFixed(1) : '', (m.ext || '').toUpperCase()].filter(Boolean).join('   ·   ');
-      info.innerHTML = '<h1>' + esc(cleanName(m.name)) + '</h1><div class="meta">' + esc(meta) + '</div>' +
-        '<div class="btnrow">' + (pos ? '<div class="btn primary">▶  Resume ' + dur(pos) + '</div><div class="btn">↺  Start over</div>' : '<div class="btn primary">▶  Play</div>') +
-        '<div class="btn">' + (fav ? '♥  Favourited' : '♡  Favourite') + '</div></div>' +
-        (d ? (d.plot ? '<div class="plot">' + esc(d.plot) + '</div>' : '') + (d.cast ? '<div class="meta">Cast: ' + esc(d.cast) + '</div>' : '') : '<div class="spinner"></div>');
-      if (d && d.backdrop) $('.detail-bg', ov).style.backgroundImage = 'url("' + d.backdrop.replace(/"/g, '') + '")';
-      var btns = [].slice.call(info.querySelectorAll('.btn'));
-      var actions = pos ? ['resume', 'start', 'fav'] : ['start', 'fav'];
-      var z = listZone('dbtn', btns, { horizontal: true, index: Z.dbtn ? Math.min(Z.dbtn.index, btns.length - 1) : 0,
-        ok: function (i) { var a = actions[i]; if (a === 'resume') playMovie(m, true); else if (a === 'start') playMovie(m, false); else { toggleFav('movie', m.id, m.name, m.poster); paint(); } } });
-      focusZone('dbtn', z.index);
+      $('.hero-txt', ov).innerHTML = heroText({ kicker: catName('movie', m) || 'Movie', title: cleanName(m.name), rating: (d && d.rating) || m.rating, year: yearOf(m) || (d && d.year),
+        extra: [d && d.duration ? dur(d.duration) : (d && d.durationText) || '', (m.ext || '').toUpperCase()].filter(Boolean), genres: genres(d && d.genre),
+        tags: pos ? [dur(pos) + ' watched'] : [], plot: d ? (d.plot || '') : 'Loading…' });
+      setHeroBg(bg, d && d.backdrop, m.poster);
+      var btns = pos ? [{ ic: 'play', label: 'Resume ' + dur(pos), play: true, a: 'resume' }, { ic: 'restart', label: 'Start over', a: 'start' }] : [{ ic: 'play', label: 'Play', play: true, a: 'start' }];
+      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' });
+      var bEl = $('.hero-btns', ov); bEl.innerHTML = btns.map(roundBtn).join('');
+      var els = [].slice.call(bEl.children);
+      var keep = !first && Z.dbtn ? Math.min(Z.dbtn.index, els.length - 1) : 0;
+      listZone('dbtn', els, { horizontal: true, index: keep, exits: { down: similar.length ? 'drows' : null },
+        ok: function (i) { var x = btns[i].a; if (x === 'resume') playMovie(m, true); else if (x === 'start') playMovie(m, false); else { toggleFav('movie', m.id, m.name, m.poster); paint(); } } });
+      if (!Z.drows && similar.length) {
+        rowsZone('drows', $('.drows', ov), [{ title: 'More Like This', see: similar.length + ' titles', items: similar, render: function (x) { return posterCard(x.poster, x.name, 'movie', x.id, null, x); }, ok: function (x) { openMovie(x); } }],
+          { exits: { up: function () { $('.detail2', ov).classList.remove('down'); return 'dbtn'; } }, onRow: function () { $('.detail2', ov).classList.add('down'); } });
+      }
+      if (first || cur !== 'drows') focusZone('dbtn', keep);
+      first = false;
     }
     S.refreshDetail = paint;
     paint();
-    api('get_vod_info', { vod_id: m.id }).then(function (r) { d = C.parseVodInfo(r.data); if (d.ext) m.ext = m.ext || d.ext; if (S.inDetail) paint(); }, function () { d = {}; if (S.inDetail) paint(); });
+    if (!d) heroInfo(m, function (x) { d = x; if (S.inDetail && $('.hero-txt', ov)) paint(); });
   }
 
   function openSeries(s) {
-    var ov = openOverlay('<div class="detail-bg"></div><div class="detail"><div class="dp poster" style="height:30rem;width:20rem"><div class="art">' + esc(initials(s.name)) + '</div>' + img(s.cover) + '</div><div class="info"></div></div>');
-    var info = $('.info', ov), d = null, season = null, err = null;
-    if (s.backdrop) $('.detail-bg', ov).style.backgroundImage = 'url("' + s.backdrop.replace(/"/g, '') + '")';
+    var ov = openOverlay('<div class="hero-bg"></div><div class="detail2"><div class="hero-txt"></div><div class="hero-btns"></div><div class="drows"></div></div>');
+    var d = null, season = null, err = null, bg = $('.hero-bg', ov);
+    delete Z.drows; delete Z.dbtn;
+    bg.style.height = '70%';
+    setHeroBg(bg, s.backdrop, s.cover);
+    var similar = moreLike('series', s, 18);
     function paint(keepZone) {
       var fav = isFav('series', s.id);
       var seasons = d ? C.playableSeasons(d) : [];
       var sugg = d && C.Episodes.suggested(d, S.lib);
       if (d && (season == null || seasons.indexOf(season) < 0)) season = (sugg && sugg.season) || seasons[0];
       var eps = d ? d.episodes.filter(function (e) { return e.season === season; }) : [];
-      var playLabel = sugg ? ((C.resumePosition(C.Library.record(S.lib, 'episode', sugg.id)) ? '▶  Resume' : sugg.id === d.episodes[0].id ? '▶  Play' : '▶  Continue') + ' S' + sugg.season + ' E' + sugg.number) : '';
-      info.innerHTML = '<h1>' + esc(cleanName(s.name)) + '</h1><div class="meta">' + esc([s.year, (d && d.genre) || s.genre, seasons.length ? seasons.length + ' season' + (seasons.length > 1 ? 's' : '') : ''].filter(Boolean).join('   ·   ')) + '</div>' +
-        '<div class="btnrow">' + (sugg ? '<div class="btn primary">' + playLabel + '</div>' : '') + '<div class="btn">' + (fav ? '♥  Favourited' : '♡  Favourite') + '</div></div>' +
-        (err ? '<div class="meta">Couldn\'t load episodes. ' + esc(err.message || '') + '</div>' : !d ? '<div class="spinner"></div>' :
-          '<div class="seasons">' + seasons.map(function (n) { return '<div class="season' + (n === season ? ' sel' : '') + '">Season ' + n + '</div>'; }).join('') + '</div><div class="eps" style="flex:1;min-height:0;display:flex"></div>');
-      var btns = [].slice.call(info.querySelectorAll('.btnrow .btn'));
-      var acts = sugg ? ['play', 'fav'] : ['fav'];
-      listZone('dbtn', btns, { horizontal: true, exits: { down: d && seasons.length ? 'dseason' : null },
-        ok: function (i) { if (acts[i] === 'play') playEpisodes(s, d, sugg, true); else { toggleFav('series', s.id, s.name, s.cover); paint(true); } } });
-      if (d && seasons.length) {
-        var sEls = [].slice.call(info.querySelectorAll('.season'));
-        listZone('dseason', sEls, { horizontal: true, index: seasons.indexOf(season), exits: { up: 'dbtn', down: 'deps' },
-          onFocus: function (i) { sEls[i].scrollIntoView({ inline: 'center', block: 'nearest' }); },
-          ok: function (i) { season = seasons[i]; paint(true); focusZone('dseason', i); } });
-        var px = remPx() / 10;
-        vzone('deps', info.querySelector('.eps'), { items: eps, itemH: 90 * px, gap: 6 * px,
-          render: function (e) {
-            var r = C.Library.record(S.lib, 'episode', e.id), p = r && r.duration ? (r.completed ? 100 : Math.round(100 * r.position / r.duration)) : 0;
-            return '<div class="ep"><div class="thumb" style="background-image:url(\'' + esc(e.image || s.cover || '').replace(/'/g, '') + '\')">' + (p ? '<div class="pbar"><i style="width:' + p + '%"></i></div>' : '') + '</div>' +
-              '<div class="tx"><b>' + e.number + '.  ' + esc(e.title) + (r && r.completed ? '  ✓' : '') + '</b><small>' + esc([e.duration ? dur(e.duration) : '', e.plot || ''].filter(Boolean).join('  ·  ')) + '</small></div></div>';
-          },
-          exits: { up: 'dseason' }, ok: function (i) { playEpisodes(s, d, eps[i], true); } });
-      }
+      var resume = sugg && C.resumePosition(C.Library.record(S.lib, 'episode', sugg.id));
+      $('.hero-txt', ov).innerHTML = heroText({ kicker: catName('series', s) || 'Series', title: cleanName(s.name), rating: s.rating, year: s.year || yearOf(s),
+        extra: seasons.length ? [seasons.length + ' season' + (seasons.length > 1 ? 's' : '')] : [], genres: genres((d && d.genre) || s.genre),
+        tags: sugg && sugg.id !== d.episodes[0].id ? ['Up next: S' + sugg.season + ' E' + sugg.number] : [], plot: err ? 'Couldn\'t load episodes. ' + (err.message || '') : (d && d.plot) || s.plot || (d ? '' : 'Loading…') });
+      if (d && d.backdrop) setHeroBg(bg, d.backdrop, s.cover);
+      var btns = [];
+      if (sugg) btns.push({ ic: 'play', play: true, a: 'play', label: (resume ? 'Resume' : sugg.id === d.episodes[0].id ? 'Play' : 'Continue') + ' S' + sugg.season + ' E' + sugg.number });
+      if (d && seasons.length) btns.push({ ic: 'list', a: 'eps', label: 'Episodes' });
+      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' });
+      var bEl = $('.hero-btns', ov); bEl.innerHTML = btns.map(roundBtn).join('');
+      var els = [].slice.call(bEl.children);
+      var keepB = Z.dbtn ? Math.min(Z.dbtn.index, els.length - 1) : 0;
+      var rows = [];
+      if (seasons.length > 1) rows.push({ title: 'Seasons', items: seasons, render: function (n) { return '<div class="chip f' + (n === season ? ' sel' : '') + '">Season ' + n + '</div>'; }, ok: function (n) { season = n; paint(true); focusZone('drows'); } });
+      if (eps.length) rows.push({ title: 'Season ' + season + ' episodes', see: eps.length + ' episodes', items: eps, render: function (e) {
+        var r = C.Library.record(S.lib, 'episode', e.id), p = r && r.duration ? (r.completed ? 100 : Math.round(100 * r.position / r.duration)) : 0;
+        return '<div class="card-ep f"><div class="poster"><div class="art">E' + e.number + '</div>' + img(e.image || s.cover) + (p ? '<div class="pbar"><i style="width:' + p + '%"></i></div>' : '') + '</div>' +
+          '<div class="ept">' + e.number + '.  ' + esc(e.title) + (r && r.completed ? '  ✓' : '') + '</div><div class="eps">' + esc(e.duration ? dur(e.duration) : '') + '</div></div>';
+      }, ok: function (e) { playEpisodes(s, d, e, true); } });
+      if (similar.length) rows.push({ title: 'More Like This', items: similar, render: function (x) { return posterCard(x.cover, x.name, 'series', x.id); }, ok: function (x) { openSeries(x); } });
+      var prevRow = Z.drows ? Z.drows.index : 0;
+      if (rows.length) rowsZone('drows', $('.drows', ov), rows, { exits: { up: function () { $('.detail2', ov).classList.remove('down'); return 'dbtn'; } }, onRow: function () { $('.detail2', ov).classList.add('down'); } });
+      if (keepZone && Z.drows && rows.length) Z.drows.index = Math.min(prevRow, rows.length - 1);
+      listZone('dbtn', els, { horizontal: true, index: keepB, exits: { down: rows.length ? 'drows' : null },
+        ok: function (i) {
+          var x = btns[i].a;
+          if (x === 'play') playEpisodes(s, d, sugg, true);
+          else if (x === 'eps') { focusZone('drows'); var k = rows.findIndex(function (r) { return /episodes/.test(r.title); }); if (k >= 0) { Z.drows.index = k; focusZone('drows'); } }
+          else { toggleFav('series', s.id, s.name, s.cover); paint(true); focusZone('dbtn'); }
+        } });
       if (!keepZone) focusZone('dbtn', 0);
     }
     S.refreshDetail = function () { var z = cur, i = Z[cur] && Z[cur].index; paint(true); focusZone(z, i) || focusZone('dbtn'); };
     paint();
-    loadSeries(s.id).then(function (x) { d = x; if (S.inDetail) paint(); }, function (e) { err = e; if (S.inDetail) paint(); });
+    loadSeries(s.id).then(function (x) { d = x; if (S.inDetail && $('.hero-txt', ov)) paint(); }, function (e) { err = e; if (S.inDetail && $('.hero-txt', ov)) paint(); });
   }
 
   // ───────────── Match Finder ─────────────
