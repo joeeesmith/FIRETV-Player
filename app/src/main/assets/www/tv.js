@@ -596,7 +596,7 @@
     (o.genres || []).forEach(function (g) { meta.push('<span class="gp">' + esc(g) + '</span>'); });
     (o.tags || []).forEach(function (g) { meta.push('<span class="gp teal">' + esc(g) + '</span>'); });
     return (o.kicker ? '<div class="hero-kick"><i></i>' + esc(o.kicker) + '</div>' : '') +
-      '<h1 class="hero-t">' + esc(o.title) + '</h1><div class="hero-meta">' + meta.join('') + '</div>' +
+      '<h1 class="hero-t">' + esc(String(o.title || '').replace(/\s*[\(\[](19|20)\d\d[\)\]]\s*$/, '')) + '</h1><div class="hero-meta">' + meta.join('') + '</div>' +
       '<div class="hero-plot">' + (o.plot ? esc(o.plot) : '') + '</div>';
   }
   function roundBtn(b) { return '<div class="rb' + (b.play ? ' play' : '') + (b.on ? ' on' : '') + '">' + icon(b.ic) + '<span class="lb">' + esc(b.label) + '</span></div>'; }
