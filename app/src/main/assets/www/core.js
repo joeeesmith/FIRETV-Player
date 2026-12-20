@@ -657,6 +657,63 @@
     setPref(lib, key, value) { lib.prefs = lib.prefs || {}; lib.prefs[key] = { v: value, t: Date.now() }; },
   };
 
+  // ───────────────────────────── Duplicate channels ─────────────────────────────
+  // Providers list the same channel many times: HD, SD, 4K, RAW, HEVC, and again in "VIP", "NOW" and "4K"
+  // packages. Group copies into one entry (best feed first, the rest kept as automatic backups).
+  const QUALITY_WORDS = new Set(['hd', 'fhd', 'uhd', 'sd', '4k', '8k', 'raw', 'hevc', 'h265', 'h264', 'hdr', '50fps', '60fps', '25fps',
+    '3840p', '2160p', '1080p', '1080i', '720p', 'vip', 'dolby', 'audio', 'atmos', 'backup', 'lq', 'hq', 'fps', 'multi', 'direct', 'ott', 'new']);
+  const COUNTRY_RE = /^(uk|us|ie|de|it|es|fr|pt|nl|be|pl|ro|gr|tr|ar|al|ca|au|nz|se|no|dk|fi|br|mx|in|pk|za|ch|at|hu|cz|sk|hr|rs|bg|ru|ua|il|ex)$/;
+  function channelIdentity(name, catName) {
+    let f = fold(name).replace(/⚽/g, 'o');
+    let prefix = '';
+    const m = /^\s*([a-z0-9+]{2,6})\s*[:|]\s*/.exec(f);
+    if (m) { prefix = m[1]; f = f.slice(m[0].length); }
+    const words = [], quality = [];
+    for (let w of f.replace(/[^a-z0-9+ ]+/g, ' ').split(/\s+/)) {
+      if (!w) continue;
+      if (QUALITY_WORDS.has(w) || /^\d{3,4}p$/.test(w)) { quality.push(w); continue; }
+      if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1); // sports→sport, events→event
+      words.push(w);
+    }
+    const cc = (/^\s*([a-z]{2})\s*\|/.exec(fold(catName || '')) || [])[1];
+    const region = cc && COUNTRY_RE.test(cc) ? cc : (COUNTRY_RE.test(prefix) ? prefix : '');
+    const q = new Set(quality);
+    let score = q.has('hd') || q.has('1080p') || q.has('720p') ? 1 : q.has('fhd') ? 2 : !quality.length || (quality.length === 1 && q.has('vip')) ? 3 : q.has('sd') || q.has('lq') ? 4 : 5;
+    if (q.has('uhd') || q.has('4k') || q.has('8k') || q.has('3840p') || q.has('2160p')) score = Math.max(score, 5);
+    if (q.has('raw')) score = Math.max(score, 6);
+    if (q.has('hevc') || q.has('h265')) score += 2; // older Firesticks can't decode HEVC smoothly
+    return { base: words.join(' '), region, score, quality };
+  }
+  /**
+   * items: channels in display order. health: { [id]: { ok: bool, t } } from earlier plays/checks.
+   * → one entry per channel: the best working feed, with .alts (other copies, best first) and .feeds (count).
+   */
+  function groupChannels(items, catName, health) {
+    health = health || {};
+    const groups = new Map(), order = [];
+    const ids = items.map((it) => channelIdentity(it.name, catName ? catName(it.categoryId) : ''));
+    const withRegion = new Map();
+    items.forEach((it, i) => { const id = ids[i]; if (id.base && id.region && !withRegion.has(id.base)) withRegion.set(id.base, id.region); });
+    items.forEach((it, i) => {
+      const id = ids[i];
+      if (!id.base) { order.push({ key: null, item: it }); return; }
+      const region = id.region || withRegion.get(id.base) || '';
+      const key = id.base + '|' + region;
+      let g = groups.get(key);
+      if (!g) { g = []; groups.set(key, g); order.push({ key }); }
+      g.push({ it, score: id.score, i });
+    });
+    const rank = (x) => {
+      const h = health[x.it.id];
+      return (h && h.ok === false ? 100 : 0) + (h && h.ok ? -0.5 : 0) + x.score + x.i / 1e6;
+    };
+    return order.map((o) => {
+      if (!o.key) return Object.assign({}, o.item, { alts: [], feeds: 1 });
+      const g = groups.get(o.key).slice().sort((a, b) => rank(a) - rank(b));
+      return Object.assign({}, g[0].it, { alts: g.slice(1).map((x) => x.it), feeds: g.length });
+    });
+  }
+
   // ───────────────────────────── Sync between devices (Firestore REST) ─────────────────────────────
   // Each household has a long random "space" key; its document holds favourites, watch history and shared
   // preferences. Devices merge rather than overwrite: newest change per item wins, removals are remembered.
@@ -1087,7 +1144,7 @@
     // filter & sections
     DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
     // user library
-    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities, Sync,
+    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities, Sync, groupChannels, channelIdentity,
     redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
     liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };

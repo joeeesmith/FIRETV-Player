@@ -113,6 +113,42 @@ class Bridge(private val act: MainActivity) {
         Guide.clear(act)
     }
 
+    // ───────── Feed check ─────────
+
+    /**
+     * Tries each live feed in turn for a few seconds and reports which ones actually send video.
+     * One at a time, so it uses a single connection; pauses while something is playing.
+     */
+    @JavascriptInterface fun probeStreams(idsJson: String, cb: String) {
+        io.execute {
+            val out = JSONObject()
+            val c = creds()
+            if (c == null) { act.callJs(cb, JSONObject().put("error", "Not signed in").toString()); return@execute }
+            val ids = try { org.json.JSONArray(idsJson) } catch (e: Exception) { org.json.JSONArray() }
+            val total = minOf(ids.length(), 25)
+            for (i in 0 until total) {
+                while (PlayerActivity.playing) Thread.sleep(1000)
+                val id = ids.optString(i)
+                out.put(id, probeOne(Xtream.liveUrl(c, id.toLong(), "ts")))
+                act.callPage("tvProbeProgress", JSONObject().put("done", i + 1).put("total", total).toString())
+            }
+            act.callJs(cb, JSONObject().put("results", out).toString())
+        }
+    }
+
+    /** A feed "works" if it starts sending data within a few seconds (at least ~48 KB in 6 s). */
+    private fun probeOne(url: String): Boolean = try {
+        val conn = Xtream.open(url, 5000, 6000)
+        if (conn.responseCode !in 200..299) { conn.disconnect(); false } else {
+            val t0 = System.currentTimeMillis(); var got = 0L; val buf = ByteArray(16 * 1024)
+            conn.inputStream.use { input ->
+                while (got < 48 * 1024 && System.currentTimeMillis() - t0 < 6000) { val n = input.read(buf); if (n < 0) break; got += n }
+            }
+            conn.disconnect()
+            got >= 48 * 1024
+        }
+    } catch (e: Exception) { false }
+
     // ───────── Device sync ─────────
 
     private val syncHttpClient by lazy {

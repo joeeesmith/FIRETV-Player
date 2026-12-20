@@ -40,6 +40,7 @@
     ball: '<circle cx="12" cy="12" r="9.5"/><path d="m12 7.5 4 2.9-1.5 4.6h-5L8 10.4z"/><path d="M12 2.5v5M16 10.4l4.8-1.6M14.5 15l3 4.1M9.5 15l-3 4.1M8 10.4 3.2 8.8"/>',
     film: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>',
     series: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -227,7 +228,9 @@
     if (z.move(dir)) { z.focus(); if (z.onFocus) z.onFocus(z.index); return; }
     var exit = z.exits && z.exits[dir];
     var target = typeof exit === 'function' ? exit() : exit;
-    if (target) focusZone(target);
+    if (target) { focusZone(target); return; }
+    // Up from the top of any main screen reaches the Refresh button in the corner.
+    if (dir === 'up' && cur !== 'hdr' && cur !== 'rail' && Z.hdr && !S.inDetail && !S.loginOpen && !S.serversOpen && !S.syncOpen) { S.beforeHdr = cur; focusZone('hdr'); }
   }
   function ok() { var z = Z[cur]; if (z && z.ok) z.ok(z.index); }
   function menu() { var z = Z[cur]; if (z && z.menu) z.menu(z.index); }
@@ -431,10 +434,42 @@
   setInterval(function () { var t = clockText(); [].forEach.call(document.querySelectorAll('.clock'), function (c) { c.textContent = t; }); }, 15000);
   function screen(main, title, sub) {
     var s = document.createElement('div'); s.className = 'screen';
-    s.innerHTML = '<div class="hdr"><div class="clock">' + clockText() + '</div><div class="htitle">' + esc(title) + '</div></div>' + (sub ? '<div class="hsub">' + sub + '</div>' : '');
+    s.innerHTML = '<div class="hdr"><div class="clock">' + clockText() + '</div><div class="hright"><div class="hbtn f">' + icon('refresh') + '<span class="rt">' + esc(refreshLabel()) + '</span></div>' +
+      '<div class="htitle">' + esc(title) + '</div></div></div>' + (sub ? '<div class="hsub">' + sub + '</div>' : '');
     main.appendChild(s);
+    listZone('hdr', [s.querySelector('.hbtn')], {
+      exits: { left: 'rail', down: function () { return S.beforeHdr && Z[S.beforeHdr] ? S.beforeHdr : S.contentZone; } },
+      ok: function () { refreshGuideNow(); },
+    });
     return s;
   }
+
+  // ───────────── Refresh button (top corner): channels + TV guide, with a running timer ─────────────
+  function refreshLabel() {
+    if (S.rf && S.rf.start) { var sec = Math.floor((Date.now() - S.rf.start) / 1000); return 'Refreshing… ' + Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2); }
+    if (S.rf && S.rf.done) return 'Refreshed ' + ago(S.rf.done) + (S.rf.took ? ' (took ' + S.rf.took + 's)' : '');
+    return 'Refresh guide';
+  }
+  function paintRefresh() { [].forEach.call(document.querySelectorAll('.hbtn .rt'), function (e) { e.textContent = refreshLabel(); }); [].forEach.call(document.querySelectorAll('.hbtn'), function (e) { e.classList.toggle('busy', !!(S.rf && S.rf.start)); }); }
+  function refreshGuideNow() {
+    if (S.rf && S.rf.start) { toast('Already refreshing — ' + refreshLabel().replace('Refreshing… ', '') + ' so far'); return; }
+    S.rf = { start: Date.now() };
+    var timer = setInterval(paintRefresh, 1000); paintRefresh();
+    S.sched = {}; // forget cached listings so the guide reloads
+    var guide = fetch('/guide/refresh').then(function (r) { return r.json(); }).catch(function () { return { error: { message: 'Guide refresh failed' } }; });
+    var chans = loadKind('live', true).catch(function (e) { return { error: e }; });
+    Promise.all([guide, chans]).then(function (r) {
+      clearInterval(timer);
+      var took = Math.round((Date.now() - S.rf.start) / 1000);
+      S.rf = { done: Date.now(), took: took };
+      S.teamMatches = null;
+      var err = r[0] && r[0].error;
+      toast(err ? 'Channels refreshed · guide: ' + (err.message || 'failed') : 'TV guide and channels refreshed in ' + took + 's');
+      paintRefresh();
+      if (!S.inDetail && !S.loginOpen && (S.section === 'live' || S.section === 'home')) { var z = cur, i = Z[cur] && Z[cur].index; render(); if (!focusZone(z, i)) focusZone(S.contentZone); }
+    });
+  }
+  setInterval(function () { if (S.rf && S.rf.done && !document.hidden) paintRefresh(); }, 30000);
   function emptyMsg(el, ic, title, msg) { el.innerHTML = '<div class="empty">' + (ic && ICON[ic] ? '<div class="big">' + icon(ic) + '</div>' : '') + '<b>' + esc(title) + '</b><div>' + esc(msg || '') + '</div></div>'; }
 
   // ───────────── Playback ─────────────
@@ -442,7 +477,12 @@
   function playLive(list, index) {
     // Keep payloads small: send a window of channels around the chosen one for ▲/▼ zapping.
     var from = Math.max(0, index - 150), to = Math.min(list.length, index + 150);
-    var items = list.slice(from, to).map(function (c) { return { id: c.id, number: c.number, title: cleanName(c.name), subtitle: liveCatName(c) }; });
+    var feed = function (c) { return { id: c.id, number: c.number, title: cleanName(c.name), subtitle: liveCatName(c) }; };
+    var items = list.slice(from, to).map(function (c) {
+      var x = feed(c);
+      if (c.alts && c.alts.length) x.alts = c.alts.slice(0, 10).map(feed); // backups: other copies of the same channel
+      return x;
+    });
     var ch = list[index];
     S.lastPlayed = ch.id;
     C.Library.upsert(S.lib, { kind: 'live', id: ch.id, name: ch.name, artwork: ch.logo });
@@ -483,6 +523,7 @@
       var prev = C.Library.record(S.lib, r.kind, r.id) || (S.pendingEp && S.pendingEp[r.id]) || { kind: r.kind, id: r.id, name: '' };
       C.Library.upsert(S.lib, Object.assign({}, prev, { position: r.position, duration: r.duration }));
     });
+    if (res && (res.deadIds || res.okIds)) markFeeds((res.okIds || []).map(String), (res.deadIds || []).map(String));
     if (res && res.lastChannel && res.lastChannel.id) {
       var ch = S.sec.live.get(res.lastChannel.id) || findLive(res.lastChannel.id);
       if (ch) { S.lastPlayed = ch.id; C.Library.upsert(S.lib, { kind: 'live', id: ch.id, name: ch.name, artwork: ch.logo }); }
@@ -491,6 +532,26 @@
     if (!S.inDetail && (S.section === 'home' || S.section === 'live')) { var z = cur, idx = Z[cur] && Z[cur].index; render(); if (!focusZone(z, idx)) focusZone(S.contentZone); }
     else if (S.inDetail && S.refreshDetail) S.refreshDetail();
   };
+  // Which live feeds worked or failed recently (from playback and "Check feeds"); failures are forgotten after 24 h.
+  S.feedHealth = loadJSON('feedHealth', {}) || {};
+  function feedHealth() {
+    var now = Date.now(), out = {};
+    Object.keys(S.feedHealth).forEach(function (id) { var h = S.feedHealth[id]; if (now - h.t < (h.ok ? 7 : 1) * 86400e3) out[id] = h; });
+    return out;
+  }
+  function markFeeds(okIds, deadIds) {
+    var t = Date.now();
+    (okIds || []).forEach(function (id) { S.feedHealth[id] = { ok: true, t: t }; });
+    (deadIds || []).forEach(function (id) { S.feedHealth[id] = { ok: false, t: t }; });
+    var keys = Object.keys(S.feedHealth);
+    if (keys.length > 4000) keys.sort(function (a, b) { return S.feedHealth[a].t - S.feedHealth[b].t; }).slice(0, keys.length - 4000).forEach(function (k) { delete S.feedHealth[k]; });
+    save('feedHealth', S.feedHealth, 500);
+  }
+  /** One entry per channel (best working feed first, other copies as automatic backups). */
+  function dedupeLive(list) {
+    if (S.settings.groupDupes === false || !list || list.length < 2) return list;
+    return C.groupChannels(list, function (id) { return liveCatName({ categoryId: id }); }, feedHealth());
+  }
   function findLive(id) { var r = S.raw.live; if (!r) return null; for (var i = 0; i < r.items.length; i++) if (r.items[i].id === +id) return r.items[i]; return null; }
   function findIn(kind, id) {
     var s = S.sec[kind].get(+id); if (s) return s;
@@ -535,18 +596,29 @@
     ], render: function (t) { return '<div class="tile f' + (t.hl ? ' hl' : '') + '"><div class="ic">' + icon(t.ic) + '</div><div><b>' + t.t + '</b><br><span>' + esc(t.s) + '</span></div></div>'; },
       ok: function (t) { go(t.go); } });
     if (S.teamMatches && S.teamMatches.length) rows.push(matchRow('Your teams', S.teamMatches.slice(0, 12)));
-    var cw = C.Library.continueWatching(S.lib);
+    // Continue watching: films and episodes part-way through, plus the live channels you've been watching.
+    var liveCw = C.Library.recent(S.lib, 'live', 8).filter(function (r) { return Date.now() - (r.updatedAt || 0) < 3 * 86400e3; });
+    var cw = C.Library.continueWatching(S.lib).concat(liveCw).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
     if (cw.length) rows.push({ title: 'Continue watching', items: cw, render: function (r) {
+      if (r.kind === 'live') {
+        var ch = findLive(r.id), now = ch && nowOn(ch);
+        return '<div class="card-wide f"><div class="poster live"><div class="art">' + esc(initials(r.name)) + '</div>' + img(r.artwork, 'logo') +
+          '<span class="pill">LIVE</span><div class="cap">' + esc(cleanName(r.name)) + (now ? '<br><small>Now: ' + esc(now.title) + '</small>' : '') + '</div></div></div>';
+      }
       return '<div class="card-wide f"><div class="poster"><div class="art">' + esc(initials(r.seriesName || r.name)) + '</div>' + img(r.artwork) +
         '<div class="cap">' + esc(cleanName(r.seriesName || r.name)) + (r.kind === 'episode' ? '<br><small>S' + r.season + ' E' + r.episode + '</small>' : '') + '</div>' +
         '<div class="pbar"><i style="width:' + Math.round(100 * r.position / r.duration) + '%"></i></div></div></div>';
     }, ok: resumeRecord, menu: function (r) { C.Library.remove(S.lib, r.kind, r.id); saveLib(); toast('Removed'); render(); focusZone('home'); } });
-    var recent = C.Library.recent(S.lib, 'live', 15);
-    if (recent.length) rows.push({ title: 'Recently watched channels', items: recent, render: chanCard, ok: resumeRecord });
+    var recent = C.Library.recent(S.lib, 'live', 15).filter(function (r) { return liveCw.indexOf(r) < 0; });
+    if (recent.length) rows.push({ title: 'Earlier channels', items: recent, render: chanCard, ok: resumeRecord });
     var favs = C.Library.favourites(S.lib, 'live');
     if (favs.length) rows.push({ title: 'Favourite channels', items: favs, render: chanCard, ok: function (f) { resumeRecord({ kind: 'live', id: f.id }); } });
+    var relM = newReleases(M, 20);
+    if (relM.length) rows.push({ title: 'New releases ' + new Date().getFullYear() + '–' + (new Date().getFullYear() + 1), items: relM, render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id, null, m); }, ok: function (m) { openMovie(m); } });
     var newM = M.recentlyAdded(20);
     if (newM.length) rows.push({ title: 'Recently added movies', items: newM, render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id); }, ok: function (m) { openMovie(m); } });
+    var newS = SE.recentlyAdded(20);
+    if (newS.length) rows.push({ title: 'Recently updated series', items: newS, render: function (x) { return posterCard(x.cover, x.name, 'series', x.id); }, ok: function (x) { openSeries(x); } });
     rowsZone('home', box, rows, { exits: { left: 'rail' } });
     S.contentZone = 'home';
     if (S.settings.teams.length && !S.teamMatches) loadTeamMatches();
@@ -561,9 +633,10 @@
   function chanCard(r) {
     return '<div class="card-ch f"><div class="logo">' + (img(r.artwork) || esc(initials(r.name))) + '</div><div class="nm">' + esc(cleanName(r.name)) + '</div></div>';
   }
-  function posterCard(url, name, kind, id, rec) {
+  function posterCard(url, name, kind, id, rec, it) {
     var p = rec && rec.duration ? Math.round(100 * rec.position / rec.duration) : 0;
-    return '<div class="card-post f"><div class="poster"><div class="art">' + esc(initials(name)) + '</div>' + img(url) +
+    var meta = it ? [(it.rating > 0 ? '★ ' + (Math.round(it.rating * 10) / 10) : ''), (yearOf(it) || '')].filter(Boolean).join('  ·  ') : '';
+    return '<div class="card-post f"><div class="poster"><div class="art">' + esc(initials(name)) + '</div>' + img(url) + (meta ? '<div class="rate">' + esc(meta) + '</div>' : '') +
       (isFav(kind, id) ? '<div class="heart">♥</div>' : '') + '<div class="cap">' + esc(cleanName(name)) + '</div>' +
       (p ? '<div class="pbar"><i style="width:' + p + '%"></i></div>' : '') + '</div></div>';
   }
@@ -656,7 +729,7 @@
       showChannels(subChannels(curSub));
     }
     function showChannels(list) {
-      chans = list;
+      chans = tab.id === 'fav' || tab.id === 'recent' ? list : dedupeLive(list);
       delete Z.chans; delete Z.progs; progEl.innerHTML = '';
       if (!chans.length) { emptyMsg(chEl, '', tab.id === 'fav' ? 'No favourites yet' : 'No channels here', tab.id === 'fav' ? 'Press ☰ Menu on a channel to add it.' : ''); return; }
       var px = remPx() / 10;
@@ -667,7 +740,7 @@
           var now = nowOn(c);
           return '<div class="gch' + (playing === c.id ? ' playing' : '') + '"><div class="logo">' + (img(c.logo) || esc(initials(c.name))) + '</div><div class="tx">' +
             '<div class="nm">' + (c.number != null ? '<span class="no">' + c.number + '</span>' : '') + esc(cleanName(c.name)) + (isFav('live', c.id) ? ' <span class="fav">♥</span>' : '') + '</div>' +
-            '<div class="now">' + (now ? esc(hhmm(now.start) + '  ' + now.title) : esc(liveCatName(c) ? C.splitCategoryName(liveCatName(c)).title : '')) + '</div></div></div>';
+            '<div class="now">' + (c.feeds > 1 ? '<span class="feeds">' + c.feeds + ' feeds</span>' : '') + (now ? esc(hhmm(now.start) + '  ' + now.title) : esc(liveCatName(c) ? C.splitCategoryName(liveCatName(c)).title : '')) + '</div></div></div>';
         },
         exits: { left: 'rail', up: function () { return Z.subs ? 'subs' : 'tabs'; }, right: function () { return Z.progs ? 'progs' : null; } },
         ok: function (i) { playLive(chans, i); },
@@ -717,7 +790,12 @@
           (on ? '<span class="pill">LIVE</span><div class="pbar"><i style="width:' + Math.round(100 * (now - p.start) / (p.end - p.start)) + '%"></i></div>' : '') + '</div>';
       }).join('');
       if (!list.length) html = '<div class="prog"><div class="bd"><b>' + esc(cleanName(c.name)) + '</b><small>' + (sc || !c.epgId ? 'No programme information for this channel' : 'Loading guide…') + '</small></div></div>';
-      html = '<div class="prog action">▶  Watch ' + esc(cleanName(c.name)) + '</div>' + html + (archive ? '<div class="prog action">Catch-up · last ' + c.archiveDays + ' days</div>' : '');
+      var checkable = c.feeds > 1;
+      // Actions sit at the top (Watch, Check feeds, Catch-up) so they're one press away; programmes follow.
+      var iCheck = checkable ? 1 : -1, iArch = archive ? (checkable ? 2 : 1) : -1;
+      html = '<div class="prog action">▶  Watch ' + esc(cleanName(c.name)) + '</div>' +
+        (checkable ? '<div class="prog action">' + (S.checking === c.id ? 'Checking feeds… ' + esc(S.checkProgress || '') : '✓  Check which of the ' + c.feeds + ' feeds work') + '</div>' : '') +
+        (archive ? '<div class="prog action">Catch-up · last ' + c.archiveDays + ' days</div>' : '') + html;
       var keep = cur === 'progs' ? Z.progs.index : 0;
       progEl.innerHTML = html;
       var els = [].slice.call(progEl.children);
@@ -725,15 +803,36 @@
         index: Math.min(keep, els.length - 1),
         exits: { left: 'chans' },
         ok: function (k) {
-          if (archive && k === els.length - 1) { openCatchup(c); return; }
+          if (k === iCheck) { checkFeeds(c, function () { if (progFor === c) paintProgs(c, true); }); return; }
+          if (k === iArch) { openCatchup(c); return; }
           playLive(chans, chans.indexOf(c));
         },
-        scroll: function (e) { progEl.scrollTop = Math.max(0, e.offsetTop - progEl.clientHeight * 0.3); },
+        scroll: function (e) { var top = e.offsetTop, bot = top + e.offsetHeight, h = progEl.clientHeight;
+          if (bot > progEl.scrollTop + h) progEl.scrollTop = bot - h + 8; else if (top < progEl.scrollTop) progEl.scrollTop = top - 8; },
       });
       if (cur === 'progs') focusZone('progs');
     }
     showSubs();
     S.contentZone = Z.chans ? 'chans' : 'tabs';
+  }
+  /** Tests each copy of a channel in turn (one connection at a time) and remembers which ones work. */
+  function checkFeeds(c, repaint) {
+    if (!A || !A.probeStreams) { toast('Needs the Fire TV app'); return; }
+    if (S.checking) { toast('Already checking feeds'); return; }
+    var feeds = [c].concat(c.alts || []);
+    S.checking = c.id; S.checkProgress = '0/' + feeds.length; repaint();
+    window.tvProbeProgress = function (p) { S.checkProgress = p.done + '/' + p.total; repaint(); };
+    nativeCall('probeStreams', JSON.stringify(feeds.map(function (f) { return f.id; }))).then(function (r) {
+      S.checking = null;
+      var ok = [], dead = [];
+      Object.keys(r.results || {}).forEach(function (id) { (r.results[id] ? ok : dead).push(id); });
+      markFeeds(ok, dead);
+      toast(r.error ? r.error : ok.length + ' of ' + feeds.length + ' feeds work' + (dead.length ? ' · broken ones moved to the back' : ''));
+      // Re-rank this channel's feeds with what we just learned.
+      var regrouped = C.groupChannels(feeds, function (id) { return liveCatName({ categoryId: id }); }, feedHealth())[0];
+      Object.assign(c, regrouped);
+      repaint();
+    });
   }
   function freshSched(id) { var x = S.sched[String(id || '').toLowerCase()]; return x && Date.now() - x.at < 10 * 60e3; }
   function nowOn(c) {
@@ -787,6 +886,33 @@
   function hidePreview() { clearTimeout(prevT); prevTok++; $('#preview').classList.add('hidden'); }
 
   // ───────────── Movies & Series ─────────────
+  // ───────── Sorting and filtering films and series ─────────
+  var SORTS = [['added', 'Recently added'], ['year', 'Newest release'], ['rating', 'Top rated'], ['az', 'A–Z']];
+  var MIN_RATINGS = [[0, 'Any rating'], [6, 'Rated 6+'], [7, 'Rated 7+'], [8, 'Rated 8+']];
+  /** Release year: from the data when the provider gives it, else from the title, e.g. "Heat (1995)". */
+  function yearOf(it) {
+    if (it._yr !== undefined) return it._yr;
+    var y = +it.year || 0;
+    if (!y) { var m = /\((19\d\d|20\d\d)\)|\b(19\d\d|20\d\d)\s*$/.exec(it.name || ''); y = m ? +(m[1] || m[2]) : 0; }
+    it._yr = y; return y;
+  }
+  function sortFilter(list, sort, minRating) {
+    var out = minRating ? list.filter(function (x) { return (x.rating || 0) >= minRating; }) : list.slice();
+    var cmp = {
+      added: function (a, b) { return (b.added || 0) - (a.added || 0); },
+      year: function (a, b) { return yearOf(b) - yearOf(a) || (b.added || 0) - (a.added || 0); },
+      rating: function (a, b) { return (b.rating || 0) - (a.rating || 0) || yearOf(b) - yearOf(a); },
+      az: function (a, b) { return cleanName(a.name).localeCompare(cleanName(b.name)); },
+    }[sort];
+    return cmp ? out.sort(cmp) : out;
+  }
+  /** This year's and next year's releases, newest first. */
+  function newReleases(sec, limit) {
+    var from = new Date().getFullYear();
+    return sec.items.filter(function (x) { return yearOf(x) >= from && !sec.hiddenIds.has(x.id); })
+      .sort(function (a, b) { return yearOf(b) - yearOf(a) || (b.added || 0) - (a.added || 0); }).slice(0, limit || 400);
+  }
+
   function renderVod(main, kind) {
     var label = kind === 'movie' ? 'Movies' : 'TV Series';
     var s = screen(main, label);
@@ -800,9 +926,25 @@
     var sec = S.sec[kind];
     var cols = document.createElement('div'); cols.className = 'cols'; s.appendChild(cols);
     var catEl = document.createElement('div'); catEl.className = 'catlist';
+    var right = document.createElement('div'); right.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0';
+    var barEl = document.createElement('div'); barEl.className = 'vbar';
     var gridEl = document.createElement('div'); gridEl.style.cssText = 'flex:1;display:flex;min-height:0';
-    cols.appendChild(catEl); cols.appendChild(gridEl);
-    var specials = [{ id: '_new', name: '✦  Recently added' }, { id: '_fav', name: '♥  Favourites' }, { id: '_all', name: '▦  All ' + label.toLowerCase() }];
+    right.appendChild(barEl); right.appendChild(gridEl);
+    cols.appendChild(catEl); cols.appendChild(right);
+    var sortKey = kind + 'Sort', rateKey = kind + 'MinRating';
+    function paintBar() {
+      var so = SORTS.find(function (x) { return x[0] === (S.settings[sortKey] || 'added'); }) || SORTS[0];
+      var mr = MIN_RATINGS.find(function (x) { return x[0] === (S.settings[rateKey] || 0); }) || MIN_RATINGS[0];
+      barEl.innerHTML = '<div class="vchip f">⇅  ' + esc(so[1]) + '</div><div class="vchip f">★  ' + esc(mr[1]) + '</div><div class="vcount">' + (items.length ? items.length.toLocaleString() + ' titles' : '') + '</div>';
+      listZone('vbar', [].slice.call(barEl.querySelectorAll('.vchip')), { horizontal: true, index: Z.vbar ? Z.vbar.index : 0,
+        exits: { left: 'cats', down: function () { return Z.grid ? 'grid' : null; } },
+        ok: function (k) {
+          if (k === 0) { var i = SORTS.indexOf(so); S.settings[sortKey] = SORTS[(i + 1) % SORTS.length][0]; }
+          else { var j = MIN_RATINGS.indexOf(mr); S.settings[rateKey] = MIN_RATINGS[(j + 1) % MIN_RATINGS.length][0]; }
+          saveSettings(); show(); paintBar(); focusZone('vbar', k);
+        } });
+    }
+    var specials = [{ id: '_new', name: '✦  Recently added' }, { id: '_rel', name: '★  New releases ' + new Date().getFullYear() + '–' + (new Date().getFullYear() + 1) }, { id: '_fav', name: '♥  Favourites' }, { id: '_all', name: '▦  All ' + label.toLowerCase() }];
     if (kind === 'movie') specials.splice(1, 0, { id: '_watch', name: '⟲  Continue watching' });
     var cats = specials.concat(sec.categories.map(function (c) { return { id: c.id, name: c.name, count: c.count }; }));
     var key = kind + 'Cat';
@@ -818,7 +960,8 @@
     });
     var items = [];
     function list(id) {
-      if (id === '_new') return sec.recentlyAdded(200);
+      if (id === '_new') return sec.recentlyAdded(400);
+      if (id === '_rel') return newReleases(sec);
       if (id === '_fav') return C.Library.favourites(S.lib, kind).map(function (f) { return sec.get(+f.id); }).filter(Boolean);
       if (id === '_watch') return C.Library.continueWatching(S.lib, 60).filter(function (r) { return r.kind === 'movie'; }).map(function (r) { return sec.get(+r.id); }).filter(Boolean);
       if (id === '_all') return sec.items;
@@ -831,19 +974,23 @@
       show();
     }
     function show() {
-      items = list(sel);
-      if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press ☰ (Menu) on a title to add it to Favourites.' : ''); return; }
+      var base = list(sel), so = S.settings[sortKey] || 'added', mr = S.settings[rateKey] || 0;
+      // Your own lists keep their order unless you pick a sort; everything else uses the chosen sort.
+      items = sel === '_watch' ? base : sortFilter(base, sel === '_rel' && so === 'added' ? 'year' : so, mr);
+      if (Z.vbar) paintBar();
+      if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press ☰ (Menu) on a title to add it to Favourites.' : mr ? 'Nothing rated ' + mr + '+ here. Change the rating filter above.' : ''); return; }
       vzone('grid', gridEl, {
         items: items, cols: { compact: 5, binoculars: 3 }[S.settings.size] || 4, gap: 18 * px, ratio: 1.5,
         render: function (it) {
-          return posterCard(kind === 'movie' ? it.poster : it.cover, it.name, kind, it.id, kind === 'movie' ? C.Library.record(S.lib, 'movie', it.id) : null).replace('card-post f', 'f').replace('<div class="f">', '<div class="f" style="height:100%">').replace('class="poster"', 'class="poster" style="height:100%"');
+          return posterCard(kind === 'movie' ? it.poster : it.cover, it.name, kind, it.id, kind === 'movie' ? C.Library.record(S.lib, 'movie', it.id) : null, it).replace('card-post f', 'f').replace('<div class="f">', '<div class="f" style="height:100%">').replace('class="poster"', 'class="poster" style="height:100%"');
         },
-        exits: { left: 'cats' },
+        exits: { left: 'cats', up: 'vbar' },
         ok: function (i) { if (kind === 'movie') openMovie(items[i]); else openSeries(items[i]); },
         menu: function (i) { var it = items[i]; toggleFav(kind, it.id, it.name, it.poster || it.cover); Z.grid.refreshItem(i); },
       });
     }
     show();
+    paintBar();
     S.contentZone = Z.grid ? 'grid' : 'cats';
   }
 

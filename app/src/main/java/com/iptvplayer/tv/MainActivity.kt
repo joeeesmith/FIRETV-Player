@@ -92,6 +92,10 @@ class MainActivity : Activity() {
         }, wait)
     }
 
+    /** Calls a named page function (window.<fn>) with a JSON argument. */
+    fun callPage(fn: String, json: String) {
+        web.post { web.evaluateJavascript("window.$fn && window.$fn($json)", null) }
+    }
     fun callJs(cb: String, json: String) {
         web.post { web.evaluateJavascript("window.__native && window.__native(${JSONObject.quote(cb)}, $json)", null) }
     }

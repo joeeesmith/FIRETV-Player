@@ -110,6 +110,12 @@ class PlayerActivity : Activity() {
     private var autoSwitchedToHls = false
     private var serversTried = 0
     private var limitChecked = false
+    /** "Skip credits" prompt: shown near the end of an episode when there's a next one. */
+    private var skipShown = false
+    private var skipDismissed = false
+    /** Live feeds that failed (reported back so the app hides them) and ones that played fine. */
+    private val deadIds = LinkedHashSet<String>()
+    private val okIds = LinkedHashSet<String>()
 
     private val isLive get() = kind == "live"
     private val seekable get() = !isLive
@@ -188,6 +194,7 @@ class PlayerActivity : Activity() {
         if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
             if (retries == 2) checkConnectionLimit(false)
             if (retries >= 2 && tryNextServer()) return@Runnable
+            if (isLive && retries >= 3 && tryAltFeed()) return@Runnable
             if (retries < 6) {
                 retries++
                 setStatus("Reconnecting… (attempt $retries)", true)
@@ -269,6 +276,7 @@ class PlayerActivity : Activity() {
                 val d = player.duration; val pos = player.currentPosition
                 if (d > 0) { progress.progress = (pos * 1000 / d).toInt(); timeText.text = "${clock(pos)} / ${clock(d)}" }
                 record()
+                checkCredits(d, pos)
             }
             ui.postDelayed(this, 1000)
         }
@@ -303,7 +311,7 @@ class PlayerActivity : Activity() {
     private fun playCurrent(startAtSec: Double = 0.0, fallback: Boolean = false) {
         val it = current()
         usingFallback = fallback
-        countdown = -1; nextCard.visibility = View.GONE
+        countdown = -1; nextCard.visibility = View.GONE; skipShown = false; skipDismissed = false
         infoTitle.text = buildString {
             if (isLive && it.has("number") && !it.isNull("number")) append(it.optString("number")).append("  ")
             append(it.optString("title"))
@@ -354,7 +362,7 @@ class PlayerActivity : Activity() {
                     ui.postDelayed(stallCheck, if (isLive) 7000L else 15000L)
                     if (wasReady) onRebuffer()
                 }
-                Player.STATE_READY -> { retries = 0; wasReady = true; ui.removeCallbacks(stallCheck); setStatus(null, false) }
+                Player.STATE_READY -> { retries = 0; wasReady = true; ui.removeCallbacks(stallCheck); setStatus(null, false); if (isLive) okIds.add(current().optString("id")) }
                 Player.STATE_ENDED -> onEnded()
                 else -> {}
             }
@@ -429,6 +437,7 @@ class PlayerActivity : Activity() {
         }
         if (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
             if (tryNextServer()) return
+            if (tryAltFeed()) return
             setStatus("The provider refused this stream.\n\nOK  try again     BACK  exit", false)
             checkConnectionLimit(true); return
         }
@@ -440,7 +449,43 @@ class PlayerActivity : Activity() {
             ui.postDelayed({ playCurrent(pos, usingFallback) }, minOf(8000L, 1000L shl retries))
             return
         }
+        if (tryAltFeed()) return
         setStatus(if (format) "This stream's format isn't supported on this device.\n\nBACK  exit" else "The stream couldn't be played.\n\nOK  try again     BACK  exit", false)
+    }
+
+    /**
+     * The same channel often comes in several feeds (HD, SD, 4K, other packages). When one won't play,
+     * remember it as broken and switch to the next copy of the same channel.
+     */
+    private fun tryAltFeed(): Boolean {
+        if (!isLive) return false
+        val cur = current()
+        val alts = cur.optJSONArray("alts") ?: return false
+        if (alts.length() == 0) return false
+        deadIds.add(cur.optString("id")); okIds.remove(cur.optString("id"))
+        val next = alts.optJSONObject(0) ?: return false
+        val rest = JSONArray(); for (i in 1 until alts.length()) rest.put(alts.get(i))
+        next.put("alts", rest)
+        if (!next.has("title")) next.put("title", cur.optString("title"))
+        if (!next.has("subtitle")) next.put("subtitle", cur.optString("subtitle"))
+        items.put(index, next)
+        retries = 0; autoSwitchedToHls = false; liveFormat = intent.getStringExtra("payload")?.let { JSONObject(it).optString("format", "ts") } ?: "ts"
+        setStatus("That feed isn't working — trying another copy of this channel…", true)
+        playCurrent(0.0, false)
+        return true
+    }
+
+    /** Near the end of an episode (the credits), offer to skip straight to the next one. */
+    private fun checkCredits(d: Long, pos: Long) {
+        if (kind != "episode" || index + 1 >= items.length() || d <= 0 || countdown >= 0 || skipDismissed) return
+        val creditsZone = maxOf(120_000L, d / 20)  // last 2 minutes, or the last 5% of long episodes
+        val inZone = d - pos <= creditsZone && pos > 60_000L
+        if (inZone && !skipShown) {
+            skipShown = true
+            val n = items.optJSONObject(index + 1) ?: return
+            nextCard.text = "Skip credits?\nNext: ${n.optString("subtitle")}  ·  ${n.optString("title")}\n\nOK  next episode     BACK  keep watching"
+            nextCard.visibility = View.VISIBLE
+        } else if (!inZone && skipShown) { skipShown = false; nextCard.visibility = View.GONE }
     }
 
     private fun onEnded() {
@@ -492,6 +537,7 @@ class PlayerActivity : Activity() {
         when (event.keyCode) {
             KeyEvent.KEYCODE_BACK -> {
                 if (countdown >= 0) { cancelCountdown(); return true }
+                if (skipShown) { skipShown = false; skipDismissed = true; nextCard.visibility = View.GONE; return true }
                 finishWithResult(); return true
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (isLive) zap(-1) else showInfo(); return true }
@@ -507,6 +553,7 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 when {
                     countdown >= 0 -> { ui.removeCallbacks(tick); countdown = -1; nextEpisode() }
+                    skipShown -> { skipShown = false; record(completed = true); nextEpisode() }
                     status.visibility == View.VISIBLE && !player.isPlaying && player.playbackState != Player.STATE_BUFFERING -> {
                         retries = 0
                         if (player.playbackState == Player.STATE_ENDED) { player.seekTo(0); player.play(); setStatus(null, false) }
@@ -535,10 +582,14 @@ class PlayerActivity : Activity() {
             }
         }
         val aspects = listOf("Picture: Fit", "Picture: Fill screen", "Picture: Stretch")
-        val labels = audio.map { it.first } + subs.map { it.first } + aspects
+        val hasNext = kind == "episode" && index + 1 < items.length()
+        val extra = if (hasNext) listOf("▶  Skip to next episode") else emptyList()
+        val labels = extra + audio.map { it.first } + subs.map { it.first } + aspects
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Options")
-            .setItems(labels.toTypedArray()) { _, which ->
+            .setItems(labels.toTypedArray()) { _, picked ->
+                if (hasNext && picked == 0) { record(completed = true); nextEpisode(); return@setItems }
+                val which = picked - extra.size
                 val params = player.trackSelectionParameters.buildUpon()
                 when {
                     which < audio.size -> audio[which].second?.let { params.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, 0)) }
@@ -563,7 +614,7 @@ class PlayerActivity : Activity() {
         val arr = JSONArray()
         results.values.forEach { arr.put(it) }
         val out = JSONObject().put("records", arr).put("kind", kind)
-        if (isLive) out.put("lastChannel", current())
+        if (isLive) { out.put("lastChannel", current()); out.put("deadIds", JSONArray(deadIds.toList())); out.put("okIds", JSONArray(okIds.toList())) }
         setResult(RESULT_OK, Intent().putExtra("result", out.toString()))
         finish()
     }

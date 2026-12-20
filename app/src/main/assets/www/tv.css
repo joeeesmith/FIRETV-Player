@@ -292,3 +292,22 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 
 .sync-btns { display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem; }
 .sync-btns .btn { justify-content: center; }
+
+.gch .feeds { font-size: 1.1rem; font-weight: 700; color: var(--accent); border: 1px solid currentColor; border-radius: .5rem; padding: 0 .45rem; margin-right: .7rem; white-space: nowrap; }
+
+/* ── Sort / filter bar (Movies, Series) ── */
+.vbar { display: flex; gap: 1rem; align-items: center; margin: 0 0 1.2rem; padding: .3rem .4rem; }
+.vchip { padding: .7rem 1.6rem; border-radius: 99rem; background: var(--surface); font-size: 1.35rem; font-weight: 600; white-space: nowrap; }
+.vchip.focus { background: var(--accent); color: var(--on-accent); }
+.vcount { margin-left: auto; color: var(--text-2); font-size: 1.2rem; }
+.poster.live { background: var(--surface-2); }
+.poster.live img.logo { object-fit: contain; padding: 1.4rem 2.4rem 3.4rem; }
+.poster.live .pill { position: absolute; top: .8rem; left: .8rem; }
+.poster .rate { position: absolute; top: .6rem; right: .6rem; background: rgba(0,0,0,.72); color: #fff; font-size: 1.05rem; font-weight: 700; padding: .2rem .6rem; border-radius: .6rem; }
+
+/* ── Refresh button (header) ── */
+.hright { display: flex; align-items: center; gap: 2rem; }
+.hbtn { display: flex; align-items: center; gap: .8rem; padding: .6rem 1.4rem; border-radius: 99rem; background: var(--surface); color: var(--text-2); font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hbtn svg { width: 1.6rem; height: 1.6rem; }
+.hbtn.busy svg { animation: spin 1s linear infinite; }
+.hbtn.focus { background: var(--accent); color: var(--on-accent); }
