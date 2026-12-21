@@ -73,6 +73,11 @@ final class WebViewController: UIViewController, WKScriptMessageHandlerWithReply
         case "info":
             var out: [String: Any] = ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"]
             if let s = Keychain.read(), let d = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) { out["creds"] = obj }
+            #if DEBUG
+            if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-shot"), i + 1 < ProcessInfo.processInfo.arguments.count {
+                out["shot"] = ProcessInfo.processInfo.arguments[i + 1]
+            }
+            #endif
             reply(out)
         case "saveCreds":
             Keychain.save(body["creds"] as? String ?? ""); reply(true)

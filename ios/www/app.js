@@ -5,6 +5,10 @@
   /** iPhone/iPad build: touch layout with a tab bar, one pane at a time, and the native video player. */
   const MOBILE = N.platform === 'ios';
   if (MOBILE) document.body.classList.add('mobile');
+  const APP = MOBILE ? 'Halo Play' : 'IPTV Player';
+  /** Settings are written for the Mac; on iPhone and iPad say the right device. */
+  const devText = (h) => (MOBILE ? h.replace(/On your Firestick go to/g, 'On your other device, go to').replace(/your Firestick \(or another Mac\)/g, 'your other device').replace(/this Mac and your Firestick/g, 'all your devices')
+    .replace(/your Firestick/g, 'your other device').replace(/\b(This|this|Your|your) Mac\b/g, (_m, w) => w + ' device').replace(/\bClick\b/g, 'Tap') : h);
   const C = window.IPTVCore;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -111,7 +115,7 @@
   }
   function art(url, title, opts = {}) {
     const ph = `<div class="ph">${icon(opts.icon || 'film')}${opts.noText ? '' : `<span>${esc(initials(title))}</span>`}</div>`;
-    const img = url && /^https?:\/\//i.test(url) ? `<img src="${esc(url)}" loading="lazy" decoding="async" class="${opts.fit ? 'fit' : ''}" alt="">` : '';
+    const img = url && /^(https?:\/\/|demo\/)/i.test(url) ? `<img src="${esc(url)}" loading="lazy" decoding="async" class="${opts.fit ? 'fit' : ''}" alt="">` : '';
     return `<div class="art"${opts.style ? ` style="${opts.style}"` : ''}>${ph}${img}${opts.extra || ''}</div>`;
   }
   document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('loaded'); }, true);
@@ -608,14 +612,16 @@
           ${fromTest ? `<div class="tiny" style="color:var(--text-3)">Test account loaded from ${esc(pre.source || 'LocalTestConfig.json')}</div>` : ''}
           <div class="row">${isEdit ? '<button type="button" class="btn ghost cancel">Cancel</button>' : ''}<span class="spacer"></span>
             <button class="btn primary go" type="submit">${isEdit ? 'Save &amp; reconnect' : 'Connect'}</button></div>
-          <div class="tiny muted">IPTV Player is a media player only. It doesn't provide channels or content — connect a service you're authorised to use. Your password is ${MOBILE ? 'stored in your iPhone\'s Keychain' : 'encrypted with your Mac\'s Keychain'}.</div>
+          ${MOBILE && N.demo && !isEdit ? `<div class="demo-row"><span class="muted">No service to hand?</span><button type="button" class="btn ghost try-demo">${icon('play')} Try the demo</button></div>` : ''}
+          <div class="tiny muted">${APP} is a media player only. It doesn't provide channels or content — connect a service you're authorised to use. Your password is ${MOBILE ? 'stored in your iPhone\'s Keychain' : 'encrypted with your Mac\'s Keychain'}.</div>
         </form>
       </div>`;
     const form = $('form', root);
     const pw = form.password;
     $('.reveal', form).onclick = () => { pw.type = pw.type === 'password' ? 'text' : 'password'; };
+    const demo = $('.try-demo', form); if (demo) demo.onclick = () => { form.server.value = N.demo.server; form.username.value = N.demo.username; form.password.value = N.demo.password; form.requestSubmit(); };
     const cancel = $('.cancel', form); if (cancel) cancel.onclick = () => { root.innerHTML = ''; };
-    (form.server.value ? (form.password.value ? $('.go', form) : form.password) : form.server).focus();
+    if (!MOBILE) (form.server.value ? (form.password.value ? $('.go', form) : form.password) : form.server).focus();
     form.onsubmit = async (e) => {
       e.preventDefault();
       const go = $('.go', form);
@@ -693,7 +699,7 @@
       return `<button class="nav-item no-drag ${S.section === id ? 'active' : ''}" data-nav="${id}">${icon(ic)}<span>${label}</span>${n != null && S.catalog ? `<span class="count">${fmt.n(n)}</span>` : ''}</button>`;
     };
     $('#sidebar').innerHTML = `
-      <div class="brand"><div class="logo">${LOGO}</div>IPTV Player</div>
+      <div class="brand"><div class="logo">${LOGO}</div>${APP}</div>
       <div class="nav-label">Browse</div>${NAV.slice(0, 5).map(item).join('')}
       <div class="nav-label">Library</div>${NAV.slice(5, 7).map(item).join('')}
       <div class="sep"></div>${item(NAV[7])}
@@ -1691,7 +1697,8 @@
           ? card('This Mac is synced', srow('Status', st.error ? esc(st.error) : st.busy ? 'Syncing…' : st.last ? `Last synced ${fmt.ago(st.last)}` : 'Not synced yet', `<button class="btn ghost small" data-act="sync-now" ${st.busy ? 'disabled' : ''}>Sync now</button>`)
               + srow('Add another device', S.pairCode ? `On your Firestick go to Settings → Sync devices → Enter a code. This code works for 15 minutes.` : 'Shows a code to type on your Firestick (or another Mac).',
                 S.pairCode ? `<b class="mono" style="font-size:1.6em;letter-spacing:.12em;color:var(--accent)">${esc(C.Sync.formatCode(S.pairCode))}</b>` : `<button class="btn primary small" data-act="sync-code">Show a code</button>`)
-              + srow('Stop syncing on this Mac', 'Your favourites and history stay on this Mac; they just stop updating from your other devices.', '<button class="btn ghost small danger" data-act="sync-off">Turn off</button>'),
+              + srow('Stop syncing on this Mac', 'Your favourites and history stay on this Mac; they just stop updating from your other devices.', '<button class="btn ghost small danger" data-act="sync-off">Turn off</button>')
+              + srow('Delete synced data', 'Erases the copy held by the sync service and turns sync off here. Turn sync off on your other devices first.', '<button class="btn ghost small danger" data-act="sync-wipe">Delete…</button>'),
             'Syncs favourites, Continue Watching and resume points, recent channels, your teams, theme and buffering setting. Your IPTV login and password are never synced.')
           : card('Sync your devices', `<div class="muted">Keep favourites, Continue Watching and your teams the same on this Mac and your Firestick.</div>
               <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary small" data-act="sync-start">Start syncing from this Mac</button>
@@ -1703,7 +1710,7 @@
       }
       case 'appearance':
         html = card('Theme', `<div class="seg">${THEMES.map(([id, l]) => `<button data-act="theme:${id}" class="${(s.theme || 'dark') === id ? 'on' : ''}">${l}</button>`).join('')}</div>`, 'Greyscale also shows artwork in black and white.')
-          + card('Screen size', `<div class="size-pick">${SIZES.map((x) => `<button data-act="size:${x.id}" class="${sizeOf(s.size).id === x.id ? 'on' : ''}"><span class="aa" style="font-size:${Math.round(26 * x.zoom)}px">Aa</span><b>${x.label}</b><small>${x.d}</small></button>`).join('')}</div>`, 'Shortcuts: ⌘+ bigger, ⌘− smaller, ⌘0 standard.');
+          + (MOBILE ? '' : card('Screen size', `<div class="size-pick">${SIZES.map((x) => `<button data-act="size:${x.id}" class="${sizeOf(s.size).id === x.id ? 'on' : ''}"><span class="aa" style="font-size:${Math.round(26 * x.zoom)}px">Aa</span><b>${x.label}</b><small>${x.d}</small></button>`).join('')}</div>`, 'Shortcuts: ⌘+ bigger, ⌘− smaller, ⌘0 standard.'));
         break;
       case 'filtering': {
         const smart = f.mode !== 'keywords';
@@ -1778,14 +1785,14 @@
       }
       case 'application': {
         const sz = await N.sizes();
-        html = card('About', srow('Version', null, `${esc(S.info.version)} (Electron ${esc(S.info.electron)})`) + '<div class="muted tiny">IPTV Player is a neutral media player. It does not supply channels, playlists or streams.</div>')
+        html = card('About', srow('Version', null, `${esc(S.info.version)}${MOBILE ? '' : ` (Electron ${esc(S.info.electron)})`}`) + '<div class="muted tiny">' + APP + ' is a neutral media player. It does not supply channels, playlists or streams.</div>')
           + card('Storage', srow('Artwork & media cache', fmt.bytes(sz.cache), '<button class="btn ghost small" data-act="clear-cache">Clear cache</button>')
-            + srow('Library data', fmt.bytes(sz.data), '<button class="btn ghost small" data-act="reveal">Show in Finder</button>'))
+            + srow('Library data', fmt.bytes(sz.data), MOBILE ? '' : '<button class="btn ghost small" data-act="reveal">Show in Finder</button>'))
           + card('Diagnostics', srow('Copy diagnostic report', 'Useful when reporting a playback or sync problem.', '<button class="btn ghost small" data-act="diag">Copy</button>'), 'Diagnostics never include your password or full stream URLs.');
         break;
       }
     }
-    pane.innerHTML = html;
+    pane.innerHTML = devText(html);
     $$('[data-applies]', pane).forEach((cb) => { cb.onchange = () => {
       const set = new Set(S.settings.filter.appliesTo); if (cb.checked) set.add(cb.dataset.applies); else set.delete(cb.dataset.applies);
       setSetting('filter.appliesTo', [...set], true);
@@ -1848,7 +1855,17 @@
         catch (e) { toast('Couldn\'t make a code: ' + (e.message || 'unknown error')); }
         paintPane(pane); break;
       }
-      case 'sync-off': S.sync2 = { space: null, last: 0 }; S.pairCode = null; await N.write('sync', S.sync2); toast('Sync turned off on this Mac'); paintPane(pane); break;
+      case 'sync-wipe': {
+        if (!confirm('Delete the synced copy of your favourites, history and profiles? What is saved on this device stays.')) break;
+        el.disabled = true;
+        try {
+          clearTimeout(syncTimer);
+          await C.Profiles.wipe(new C.Sync.Client(C.Sync.CONFIG, syncFetch), S.sync2.space, S.profiles);
+          S.sync2 = { space: null, last: 0 }; S.pairCode = null; await N.write('sync', S.sync2); toast('Synced data deleted');
+        } catch (e) { toast('Couldn\'t delete it: ' + (e.message || 'unknown error')); }
+        paintPane(pane); break;
+      }
+      case 'sync-off': S.sync2 = { space: null, last: 0 }; S.pairCode = null; await N.write('sync', S.sync2); toast(devText('Sync turned off on this Mac')); paintPane(pane); break;
       case 'speed': runSpeedTest(pane); break;
       case 'srv-add': {
         const v = ($('#srvnew') || {}).value; if (!v || !v.trim()) return;
@@ -1868,7 +1885,7 @@
       case 'edit-conn': showConnect(true); break;
       case 'check': toast('Checking…'); await revalidate(); paintPane(pane); toast(S.accountWarning ? 'Account needs attention' : 'Account is active'); break;
       case 'remove-conn':
-        modal(`<h2>Remove this connection?</h2><p class="muted" style="margin:0">The saved password is deleted from this Mac and the cached catalogue is removed.</p>
+        modal(`<h2>Remove this connection?</h2><p class="muted" style="margin:0">The saved password is deleted from this ${MOBILE ? 'device' : 'Mac'} and the cached catalogue is removed.</p>
           <button class="btn ghost danger" data-r="keep">Remove connection, keep favourites &amp; history</button>
           <button class="btn ghost danger" data-r="all">Remove connection and all local data</button><button class="btn ghost" data-r="cancel">Cancel</button>`, (m, close) => {
           m.onclick = async (e) => {

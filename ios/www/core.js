@@ -899,6 +899,18 @@
         const list = order.map((id) => m.get(id)).filter((x) => !(removed[x.id] >= (x.updatedAt || 0)));
         return { v: 1, list, removed };
       },
+      /** Erase everything held for this household by the sync service (the profile list and every profile's document). */
+      async wipe(client, space, p) {
+        const list = this.listSpace(space), remote = await client.getSpace(list);
+        const ids = new Set(['main', ...p.list.map((x) => x.id), ...((remote && remote.data && remote.data.list) || []).map((x) => x.id), ...Object.keys(p.removed || {}), ...Object.keys((remote && remote.data && remote.data.removed) || {})]);
+        for (const doc of [...[...ids].map((id) => this.spaceFor(space, id)), list]) {
+          for (let i = 0; ; i++) {
+            const cur = await client.getSpace(doc);
+            if (!cur || await client.putSpace(doc, {}, cur.updateTime)) break;
+            if (i >= 3) throw new Error('Sync is busy — try again in a moment');
+          }
+        }
+      },
       /** Pull, merge, push the profile list. Mutates p. → { changed } */
       async sync(client, space, p) {
         const doc = this.listSpace(space);

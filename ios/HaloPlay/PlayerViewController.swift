@@ -141,6 +141,7 @@ final class PlayerViewController: UIViewController {
     private var hasNext: Bool { payload.kind == "episode" && index + 1 < payload.items.count }
 
     private func wantsVLC(_ url: URL) -> Bool {
+        if url.path.lowercased().hasSuffix(".m3u8") { return false }
         let ext = url.pathExtension.lowercased()
         return !["m3u8", "mp4", "m4v", "mov", "mp3", "aac", "m4a"].contains(ext)
     }

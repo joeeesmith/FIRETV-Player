@@ -49,16 +49,27 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build | xcbeautify || \
           (xcodebuild -workspace HaloPlay.xcworkspace -scheme HaloPlay -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|warning: unre" | head -60; exit 1)
-          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[5-7]( Pro)? \(" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          echo "Simulator: $DEV"
-          xcrun simctl boot "$DEV" || true
-          xcrun simctl bootstatus "$DEV" -b
-          xcrun simctl install "$DEV" build/sim/Build/Products/Debug-iphonesimulator/HaloPlay.app
-          xcrun simctl launch "$DEV" com.joeeesmith.haloplay
-          sleep 12
           mkdir -p ../ci-shots
-          xcrun simctl io "$DEV" screenshot ../ci-shots/launch.png
-          xcrun simctl spawn "$DEV" log show --last 2m --predicate 'process == "HaloPlay"' --style compact 2>/dev/null | tail -80 > ../ci-shots/log.txt || true
+          APP=build/sim/Build/Products/Debug-iphonesimulator/HaloPlay.app
+          ID=com.joeeesmith.haloplay
+          pick() { xcrun simctl list devices available | grep -E "$1" | tail -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'; }
+          for D in "phone:iPhone 1[67] Pro Max" "pad:iPad Pro 13"; do
+            N=${D%%:*}; DEV=$(pick "${D#*:}"); echo "$N simulator: $DEV"
+            [ -n "$DEV" ] || continue
+            xcrun simctl boot "$DEV" || true
+            xcrun simctl bootstatus "$DEV" -b
+            xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+            xcrun simctl install "$DEV" $APP
+            xcrun simctl launch "$DEV" $ID; sleep 12
+            xcrun simctl io "$DEV" screenshot ../ci-shots/$N-0-signin.png
+            for S in home live live-detail movies movie series who live-play movie-play; do
+              xcrun simctl terminate "$DEV" $ID || true
+              xcrun simctl launch "$DEV" $ID -shot $S
+              case $S in *play) sleep 32;; *) sleep 16;; esac
+              xcrun simctl io "$DEV" screenshot ../ci-shots/$N-$S.png
+            done
+            xcrun simctl shutdown "$DEV" || true
+          done
 
       - name: Save screenshots to the ci-shots branch
         if: always()

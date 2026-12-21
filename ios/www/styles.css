@@ -534,3 +534,14 @@ body.mobile:not([data-sec="home"]):not([data-sec="live"]) .gref { display: none;
 .mobile .connect-wrap { overflow-y: auto; }
 .tv-pop { width: 340px; }
 .tv-help { padding: 6px 10px 10px; line-height: 1.6; font-size: .92em; }
+
+.demo-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+@media (min-width: 700px) {
+  .mobile .grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)) !important; }
+  .mobile .hrow .card { width: 160px !important; }
+  .mobile .hrow .card.wide { width: 280px !important; }
+  .mobile .connect { width: 480px; }
+  .mobile .mhero { padding-top: calc(var(--top) + 220px); }
+  .mobile .modal { max-width: 560px !important; margin-bottom: 24px; border-radius: 22px !important; }
+}
+.mobile .s-card .row { flex-wrap: wrap; }

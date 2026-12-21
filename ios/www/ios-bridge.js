@@ -13,6 +13,7 @@
   /** fetch that goes through the app (app://local/__proxy), so providers without CORS headers still work. */
   function nfetch(url, opts) {
     opts = opts || {};
+    if (window.HaloDemo && HaloDemo.is(url)) return Promise.resolve(HaloDemo.respond(url));
     const u = '/__proxy?u=' + encodeURIComponent(url) + '&ua=' + encodeURIComponent(UA);
     return fetch(u, { method: 'GET', signal: opts.signal, cache: 'no-store' });
   }
@@ -83,6 +84,7 @@
 
   window.native = {
     platform: 'ios',
+    demo: HaloDemo.creds,
     info: after(() => ({ version: info.version, platform: 'ios', arch: 'arm64', electron: '', hasConnection: !!creds, connection: creds ? { server: creds.server, username: creds.username } : null })),
     testConfig: async () => null,
     currentConnection: after(() => (creds ? Object.assign({}, creds) : null)),
@@ -116,6 +118,7 @@
     epg: after(async (id, full) => { const c = client(); if (!c) return { data: [] }; try { return { data: full ? await c.fullEPG(id) : await c.shortEPG(id, 12) }; } catch (e) { return { data: [] }; } }),
     urls: after((req) => {
       const c = client(); if (!c) return null;
+      if (HaloDemo.is(creds.server)) { const d = HaloDemo.stream(req.type, req.id); return d ? { primary: d } : null; }
       switch (req.type) {
         // iPhones play HLS natively, so live TV prefers .m3u8 and falls back to .ts (played by VLC).
         case 'live': return { primary: c.liveURL(req.id, 'm3u8'), fallback: c.liveURL(req.id, 'ts') };
@@ -167,8 +170,8 @@
     }),
     nextServer: after(async () => { const list = allServers(), act = activeServer(); if (list.length < 2) return null; const nx = list[(list.indexOf(act) + 1) % list.length]; setActive(nx); return { server: nx }; }),
     connections: after(async () => { try { const a = await client().authenticate(); return { active: a.activeConnections, max: a.maxConnections }; } catch (e) { return errOut(e); } }),
-    speedTest: after(async (kind, id, ext) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const r = await bridge('speedTest', { url: kind === 'movie' ? c.movieURL(id, ext) : c.liveURL(id, 'ts') }); return r.error ? { error: { message: r.error, hint: '' } } : { mbps: r.mbps, kind }; }),
-    probeStreams: after(async (ids) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const list = (ids || []).slice(0, 25); const r = await bridge('probe', { urls: list.map((id) => c.liveURL(id, 'ts')) }); const results = {}; list.forEach((id, i) => { results[id] = !!(r.ok && r.ok[i]); }); return { results }; }),
+    speedTest: after(async (kind, id, ext) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const r = await bridge('speedTest', { url: HaloDemo.is(creds.server) ? HaloDemo.stream('movie', 9004) : kind === 'movie' ? c.movieURL(id, ext) : c.liveURL(id, 'ts') }); return r.error ? { error: { message: r.error, hint: '' } } : { mbps: r.mbps, kind }; }),
+    probeStreams: after(async (ids) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const list = (ids || []).slice(0, 25); const r = await bridge('probe', { urls: list.map((id) => (HaloDemo.is(creds.server) ? HaloDemo.stream('live', id) : c.liveURL(id, 'ts'))) }); const results = {}; list.forEach((id, i) => { results[id] = !!(r.ok && r.ok[i]); }); return { results }; }),
     onProbeProgress: (fn) => { listeners['probe:progress'] = [fn]; },
     syncHttp: (method, url, body) => bridge('syncHttp', { method, url, body: body || '' }),
     diagnostics: async (extra) => { const t = `Halo Play ${info && info.version} · iOS\n${extra || ''}`; await bridge('copy', { text: C.redact(t, creds ? [creds.username, creds.password] : []) }); return t; },
@@ -177,4 +180,21 @@
     /** Opens the full-screen iPhone player. Resolves when it closes, with how far each item got. */
     nativePlay: (payload) => bridge('play', { payload: JSON.stringify(payload) }).then((s) => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } }),
   };
+
+  // Development builds only: opens a given screen of the demo for the automatic screenshots (see .github/workflows/ios.yml).
+  ready.then(async () => {
+    if (!info.shot) return;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const $ = (q) => document.querySelector(q);
+    const until = async (q) => { for (let i = 0; i < 60 && !$(q); i++) await wait(250); return $(q); };
+    const tap = async (q) => { const e = await until(q); if (e) e.click(); await wait(900); };
+    if (!creds) await tap('.try-demo');
+    await until('.rb.play'); await wait(1500);
+    const [a, b] = info.shot.split('-');
+    if (a === 'live') { await tap('[data-nav="live"]'); await tap('.mback.to-cats'); await tap('[data-cat="_all"]'); if (b) { await tap('.ch'); if (b === 'play') await tap('[data-a="watch"]'); } }
+    if (a === 'movies') { await tap('[data-nav="movies"]'); }
+    if (a === 'movie') { await tap('[data-nav="movies"]'); await tap('.vbox .card'); if (b) await tap('.rb.play'); }
+    if (a === 'series') { await tap('[data-nav="series"]'); await tap('.vbox .card'); }
+    if (a === 'who') { await tap('[data-more]'); await tap('[data-sw]'); }
+  });
 })();
