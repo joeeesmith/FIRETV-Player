@@ -34,6 +34,7 @@
     clock: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
     eyeoff: '<path d="M17.9 17.9A10 10 0 0 1 12 20c-7 0-11-8-11-8a18 18 0 0 1 5.1-5.9M9.9 4.2A9 9 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-2.2 3.2M1 1l22 22"/>',
+    airplay: '<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="m12 15 5 6H7z"/>',
     check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>', plus: '<path d="M12 5v14M5 12h14"/>',
     sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
     grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
@@ -2259,6 +2260,39 @@
     ({ retry: () => engine.retryNow(), close: closePlayer, next: () => { clearCountdown(); playAdjacent(true); }, 'cancel-next': () => { clearCountdown(); paintCenter(); }, again: () => { engine.seek(0); engine.play(); } })[b.dataset.p]();
   });
 
+  // ── Watch on a TV (AirPlay). Chrome-based apps can't AirPlay a video directly, so: move the player onto the
+  // AirPlay screen (mirroring / "Use As Separate Display"), or hand HLS/MP4 streams to QuickTime, which can AirPlay them.
+  function qtCompatible(s) {
+    if (s.kind === 'live' || s.kind === 'catchup') return true;
+    const ext = String((s.urlReq && s.urlReq.ext) || '').toLowerCase();
+    return ['mp4', 'm4v', 'mov', 'm3u8'].includes(ext);
+  }
+  function tvMenuHTML() {
+    const t = PL.tv || { displays: 1 }, s = S.player;
+    return `<div class="menu-pop tv-pop"><h4>Watch on your TV</h4>
+      ${t.displays > 1
+        ? `<button data-tv="${t.onExternal ? 'back' : 'move'}">${icon('airplay')}${t.onExternal ? 'Bring the player back to this Mac' : 'Move the player to the TV screen'}</button>`
+        : `<div class="tv-help">1. Click <b>Control Centre</b> in the top-right of your menu bar.<br>2. Click <b>Screen Mirroring</b> and pick your Apple TV or AirPlay TV.<br>3. Choose <b>Use As Separate Display</b>, then come back here and press <b>Move to TV</b>.<br><span class="muted">Or just mirror: the whole Mac screen shows on the TV — press F for full screen.</span></div>
+           <button data-tv="settings">${icon('gear')}Open display settings</button>`}
+      ${s && qtCompatible(s) ? `<button data-tv="qt">${icon('play')}AirPlay this ${s.kind === 'live' ? 'channel' : 'video'} with QuickTime</button><div class="muted tiny" style="padding:0 10px 6px">Opens it in QuickTime — click the AirPlay button there. Best picture, and your Mac stays free.</div>` : ''}
+    </div>`;
+  }
+  async function tvAction(a) {
+    const s = S.player; if (!s) return;
+    if (a === 'move' || a === 'back') { PL.menu = null; paintChrome(); await N.tvMove(a === 'move'); return; }
+    if (a === 'settings') { N.tvSettings(); return; }
+    if (a === 'qt') {
+      let url = s.url;
+      if (s.kind === 'live') { const u = await N.urls({ type: 'live', id: s.channel.id, format: 'm3u8' }); if (u) url = u.primary; }
+      else if (s.kind === 'catchup') { const u = await N.urls(Object.assign({}, s.urlReq)); if (u && u.fallback && /m3u8/.test(u.fallback)) url = u.fallback; }
+      saveProgress(true);
+      N.openExternal(url, 'QuickTime Player');
+      toast('Opening in QuickTime — click its AirPlay button to choose your TV');
+      closePlayer();
+    }
+  }
+  $('#player').addEventListener('click', (e) => { const b = e.target.closest('[data-tv]'); if (b) { e.stopPropagation(); tvAction(b.dataset.tv); } }, true);
+  if (N.on) N.on('displays', () => { if (S.player && PL.menu === 'tv') N.tvStatus().then((t) => { PL.tv = t; paintChrome(); }); });
   function paintChrome() {
     const s = S.player, el = $('#p-chrome');
     if (!s) { el.innerHTML = ''; return; }
@@ -2290,12 +2324,14 @@
           ${ep ? `<button class="icon-btn lg" data-c="nextep" title="Next episode (⇧⌘N)" ${nextEpisode() ? '' : 'disabled'}>${icon('skipf')}</button>` : ''}
           ${live && !c.canPause ? `<span class="tiny" style="color:rgba(255,255,255,.55)" title="${esc(c.reason || '')}">${icon('info')} Live stream — pause and rewind aren't available</span>` : ''}
           <span class="spacer"></span>
+          ${N.tvStatus ? `<button class="icon-btn lg ${PL.menu === 'tv' ? 'active' : ''}" data-c="tv" title="Watch on your TV (AirPlay)">${icon('airplay')}</button>` : ''}
           <button class="icon-btn lg" data-c="aspect" title="Aspect ratio (A)">${icon('aspect')}</button>
           <button class="icon-btn lg ${subs.some((t) => t.on) ? 'active' : ''}" data-c="tracks" title="Audio & subtitles">${icon('cc')}</button>
           <button class="icon-btn lg" data-c="mute" title="Mute (M)">${icon(video.muted ? 'mute' : 'vol')}</button>
           <input type="range" class="vol" id="vol" min="0" max="1" step="0.05" value="${video.volume}">
         </div>
       </div>
+      ${PL.menu === 'tv' ? tvMenuHTML() : ''}
       ${PL.menu === 'tracks' ? `<div class="menu-pop">
         <h4>Audio</h4>${audio.length > 1 ? audio.map((t) => `<button class="${t.on ? 'on' : ''}" data-audio="${t.id}">${t.on ? icon('check') : '<span style="width:1.15em"></span>'}${esc(t.label)}</button>`).join('') : `<div class="muted tiny" style="padding:4px 10px">${audio.length ? 'Only one audio track' : 'Default audio'}</div>`}
         <h4>Subtitles</h4>${subs.length ? [{ id: -1, label: 'Off', on: !subs.some((t) => t.on) }].concat(subs).map((t) => `<button class="${t.on ? 'on' : ''}" data-sub="${t.id}">${t.on ? icon('check') : '<span style="width:1.15em"></span>'}${esc(t.label)}</button>`).join('') : '<div class="muted tiny" style="padding:4px 10px">No subtitles in this stream</div>'}
@@ -2369,7 +2405,8 @@
       close: closePlayer, fav: toggleFavCurrent, fs: () => N.fullscreen(), chup: () => stepChannel(-1), chdown: () => stepChannel(1),
       chprev: () => S.prevChannel && playLive(S.prevChannel), prevep: () => playAdjacent(false), nextep: () => playAdjacent(true),
       back10: () => skip(-10), fwd30: () => skip(30), aspect: cycleAspect, golive: () => { video.currentTime = engine.liveEdge(); engine.play(); },
-      tracks: () => { PL.menu = PL.menu ? null : 'tracks'; paintChrome(); }, mute: () => { video.muted = !video.muted; paintChrome(); },
+      tracks: () => { PL.menu = PL.menu ? null : 'tracks'; paintChrome(); },
+      tv: async () => { if (PL.menu === 'tv') { PL.menu = null; paintChrome(); return; } PL.tv = await N.tvStatus(); PL.menu = 'tv'; paintChrome(); }, mute: () => { video.muted = !video.muted; paintChrome(); },
     })[b.dataset.c]();
   });
 

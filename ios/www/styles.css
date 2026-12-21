@@ -323,7 +323,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; color: var(--accent); font-we
 #player .center > * { pointer-events: auto; }
 #player .status { padding: 22px 28px; border-radius: 18px; background: rgba(0,0,0,.6); display: flex; flex-direction: column; align-items: center; gap: 12px; color: var(--text-2); }
 #player .fail { width: 470px; padding: 26px; border-radius: 22px; background: rgba(14,16,19,.96); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
-#player .menu-pop { position: absolute; bottom: 92px; right: 28px; min-width: 240px; max-height: 50vh; overflow: auto; padding: 8px; border-radius: 14px; background: rgba(20,23,27,.97); border: 1px solid var(--border); }
+#player .menu-pop { position: absolute; bottom: 92px; right: 28px; min-width: 240px; z-index: 5; max-height: 50vh; overflow: auto; padding: 8px; border-radius: 14px; background: rgba(20,23,27,.97); border: 1px solid var(--border); }
 #player .menu-pop h4 { margin: 6px 8px; font-size: .78em; color: var(--text-2); text-transform: uppercase; letter-spacing: .05em; }
 #player .menu-pop button { display: flex; width: 100%; padding: 7px 10px; border-radius: 8px; gap: 8px; align-items: center; }
 #player .menu-pop button:hover { background: rgba(var(--ink), .08); }
@@ -532,3 +532,5 @@ body.mobile:not([data-sec="home"]):not([data-sec="live"]) .gref { display: none;
 
 .mobile .connect { width: calc(100% - 28px); padding: 24px 20px; margin-top: var(--top); }
 .mobile .connect-wrap { overflow-y: auto; }
+.tv-pop { width: 340px; }
+.tv-help { padding: 6px 10px 10px; line-height: 1.6; font-size: .92em; }

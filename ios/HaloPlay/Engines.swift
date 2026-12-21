@@ -52,6 +52,8 @@ final class AVEngine: NSObject, PlayerEngine {
         host.playerLayer.player = player
         host.playerLayer.videoGravity = .resizeAspect
         player.allowsExternalPlayback = true
+        // With AirPlay or Screen Mirroring on, send the video itself to the TV (full screen, full quality).
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
         player.automaticallyWaitsToMinimizeStalling = true
         if AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: host.playerLayer)

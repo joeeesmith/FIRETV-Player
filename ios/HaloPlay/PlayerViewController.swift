@@ -22,6 +22,10 @@ final class PlayerViewController: UIViewController {
     private var ticker: Timer?
     private var hideTimer: Timer?
     private var closed = false
+    // Screen Mirroring: formats VLC plays are shown full screen on the TV, with the controls staying on the phone.
+    private var tvWindow: UIWindow?
+    private let onTvLbl = UILabel()
+    private let tvBtn = UIButton(type: .system)
 
     // UI
     private let videoHost = UIView()
@@ -61,6 +65,42 @@ final class PlayerViewController: UIViewController {
         setupRemote()
         start(index: 0)
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: UIScreen.didConnectNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: UIScreen.didDisconnectNotification, object: nil)
+        screensChanged()
+    }
+
+    /// Mirroring to a TV (AirPlay or a cable): put VLC's picture full screen on the TV. AVPlayer does this by itself.
+    @objc private func screensChanged() {
+        let ext = UIScreen.screens.count > 1 ? UIScreen.screens.last : nil
+        guard let e = engine else { return }
+        if let screen = ext, usingVLC {
+            if tvWindow == nil {
+                let w = UIWindow(frame: screen.bounds)
+                w.screen = screen
+                w.backgroundColor = .black
+                w.rootViewController = UIViewController()
+                w.rootViewController?.view.backgroundColor = .black
+                w.isHidden = false
+                tvWindow = w
+            }
+            if let host = tvWindow?.rootViewController?.view, e.view.superview !== host {
+                e.view.removeFromSuperview(); e.view.frame = host.bounds; host.addSubview(e.view)
+            }
+            onTvLbl.isHidden = false
+        } else {
+            if e.view.superview !== videoHost { e.view.removeFromSuperview(); e.view.frame = videoHost.bounds; videoHost.addSubview(e.view) }
+            tvWindow?.isHidden = true; tvWindow = nil
+            onTvLbl.isHidden = true
+        }
+        tvBtn.isHidden = !usingVLC
+        route.isHidden = usingVLC
+    }
+    /// VLC formats can't be AirPlayed as a stream, only mirrored: explain how.
+    @objc private func doTvHelp() {
+        let a = UIAlertController(title: "Watch on your TV", message: "This video's format plays through screen mirroring.\n\nSwipe down from the top-right corner to open Control Centre, tap Screen Mirroring and pick your Apple TV or AirPlay TV. The video will fill the TV and the controls stay on your phone.\n\n(Live channels and MP4 films use AirPlay directly — tap the AirPlay button.)", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .default))
+        present(a, animated: true)
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -119,6 +159,7 @@ final class PlayerViewController: UIViewController {
             e.setFill(fill)
             engine = e; usingVLC = vlc
             pipBtn.isHidden = e.pip == nil
+            screensChanged()
         }
         loadingSince = Date()
         state = .loading
@@ -219,6 +260,10 @@ final class PlayerViewController: UIViewController {
         record()
         ticker?.invalidate(); hideTimer?.invalidate()
         engine?.stop()
+        tvWindow?.isHidden = true; tvWindow = nil
+        NotificationCenter.default.removeObserver(self)
+        let rc = MPRemoteCommandCenter.shared()
+        [rc.playCommand, rc.pauseCommand, rc.togglePlayPauseCommand].forEach { $0.removeTarget(nil) }
         UIApplication.shared.isIdleTimerDisabled = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         let result: [String: Any] = [
@@ -325,10 +370,15 @@ final class PlayerViewController: UIViewController {
         icon(closeBtn, "xmark"); round(closeBtn, 40, Theme.glass); closeBtn.addTarget(self, action: #selector(doClose), for: .touchUpInside)
         icon(pipBtn, "pip.enter"); round(pipBtn, 40, Theme.glass); pipBtn.addTarget(self, action: #selector(doPip), for: .touchUpInside)
         route.tintColor = .white; route.activeTintColor = Theme.jade; route.translatesAutoresizingMaskIntoConstraints = false
+        route.prioritizesVideoDevices = true
+        icon(tvBtn, "tv"); round(tvBtn, 40, Theme.glass); tvBtn.addTarget(self, action: #selector(doTvHelp), for: .touchUpInside); tvBtn.isHidden = true
+        onTvLbl.text = "Playing on your TV"; onTvLbl.textColor = Theme.pale; onTvLbl.font = .systemFont(ofSize: 20, weight: .bold)
+        onTvLbl.textAlignment = .center; onTvLbl.isHidden = true; onTvLbl.frame = view.bounds; onTvLbl.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        videoHost.addSubview(onTvLbl)
         titleLbl.font = .systemFont(ofSize: 18, weight: .bold); titleLbl.textColor = .white
         subLbl.font = .systemFont(ofSize: 13, weight: .medium); subLbl.textColor = Theme.pale
         let titles = UIStackView(arrangedSubviews: [titleLbl, subLbl]); titles.axis = .vertical; titles.spacing = 2
-        let top = UIStackView(arrangedSubviews: [closeBtn, titles, UIView(), route, pipBtn]); top.spacing = 14; top.alignment = .center
+        let top = UIStackView(arrangedSubviews: [closeBtn, titles, UIView(), tvBtn, route, pipBtn]); top.spacing = 14; top.alignment = .center
         top.translatesAutoresizingMaskIntoConstraints = false
         controls.addSubview(top)
 
