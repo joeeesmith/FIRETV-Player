@@ -73,7 +73,21 @@ jobs:
           set -o pipefail
           mkdir -p ~/.appstoreconnect/private_keys
           KEY=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
-          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          # Accept the key however it was pasted: whole file, just the middle part, base64 of the file, or with Windows line endings.
+          python3 - "$KEY" <<'PY'
+          import os, re, sys, base64
+          raw = os.environ.get('ASC_KEY_P8', '').replace('\r', '').replace('\\n', '\n').strip().strip('"').strip("'")
+          if 'BEGIN' not in raw:
+              try:
+                  dec = base64.b64decode(re.sub(r'\s+', '', raw)).decode()
+                  if 'BEGIN' in dec: raw = dec
+              except Exception: pass
+          body = re.sub(r'-----[A-Z ]+-----', '', raw)
+          body = re.sub(r'[^A-Za-z0-9+/=]', '', body)
+          pem = '-----BEGIN PRIVATE KEY-----\n' + '\n'.join(body[i:i+64] for i in range(0, len(body), 64)) + '\n-----END PRIVATE KEY-----\n'
+          open(sys.argv[1], 'w').write(pem)
+          print('Key: %d characters of key data' % len(body))
+          PY
           AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
           xcodebuild -workspace HaloPlay.xcworkspace -scheme HaloPlay -configuration Release -destination 'generic/platform=iOS' \
             -archivePath build/HaloPlay.xcarchive $AUTH DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
