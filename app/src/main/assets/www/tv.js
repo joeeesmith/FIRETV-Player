@@ -70,13 +70,15 @@
   function loadJSON(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   var S = {
     settings: Object.assign({}, DEFAULTS, loadJSON('settings', {})),
-    lib: C.Library.normalize(loadJSON('library', null)),
+    profiles: C.Profiles.normalize(loadJSON('profiles', null)),
+    lib: null,
     account: loadJSON('account', null),
     seriesCache: loadJSON('seriesCache', {}),
     raw: { live: null, movie: null, series: null },
     sec: {}, section: 'home', syncing: {}, epg: {}, sched: {}, lastPlayed: null, teamMatches: null,
   };
   S.settings.filter = Object.assign(JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), S.settings.filter || {});
+  S.lib = C.Library.normalize(loadJSON(C.Profiles.libKey(S.profiles.currentId), null));
   var saveTimers = {};
   function save(key, val, ms) {
     clearTimeout(saveTimers[key]);
@@ -87,7 +89,9 @@
     S.seriesCache = {}; list.forEach(function (d) { S.seriesCache[d.seriesId] = d; });
     try { localStorage.setItem('seriesCache', JSON.stringify(S.seriesCache)); } catch (e) { localStorage.removeItem('seriesCache'); }
   }
-  var saveLib = function () { save('library', S.lib, 600); scheduleSync(); };
+  var libKey = function () { return C.Profiles.libKey(S.profiles.currentId); };
+  var saveLib = function () { save(libKey(), S.lib, 600); scheduleSync(); };
+  var saveProfiles = function () { save('profiles', S.profiles, 100); };
   // Teams, theme and buffering are shared with your other devices when sync is on.
   var SHARED_PREFS = ['teams', 'theme', 'buffer'];
   var saveSettings = function () {
@@ -118,11 +122,14 @@
     if (!st || !st.space || !C.Sync.configured() || st.busy) return Promise.resolve();
     st.busy = true; st.error = null;
     var before = JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]);
-    return C.Sync.run(new C.Sync.Client(C.Sync.CONFIG, syncFetch), st.space, S.lib).then(function (r) {
+    var client = new C.Sync.Client(C.Sync.CONFIG, syncFetch);
+    return C.Profiles.sync(client, st.space, S.profiles).then(function (pr) { if (pr.changed) { saveProfiles(); if (typeof renderRail === 'function' && !S.loginOpen) renderRail(); } }, function () {}).then(function () {
+      return C.Sync.run(client, C.Profiles.spaceFor(st.space, S.profiles.currentId), S.lib);
+    }).then(function (r) {
       st.last = Date.now(); localStorage.setItem('sync', JSON.stringify({ space: st.space, last: st.last }));
       if (r.changedLocal) {
         SHARED_PREFS.forEach(function (k) { var p = S.lib.prefs && S.lib.prefs[k]; if (p && JSON.stringify(p.v) !== JSON.stringify(S.settings[k])) S.settings[k] = p.v; });
-        save('settings', S.settings, 200); save('library', S.lib, 600); S.teamMatches = null; applyTheme();
+        save('settings', S.settings, 200); save(libKey(), S.lib, 600); S.teamMatches = null; applyTheme();
         if (before !== JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]) && typeof rebuildAll === 'function') rebuildAll();
         refreshVisibleAfterSync();
       }
@@ -133,7 +140,7 @@
   }
   /** Redraw Home / Favourites with the synced data without moving focus away from where you are. */
   function refreshVisibleAfterSync() {
-    if (S.loginOpen || S.serversOpen || S.syncOpen || !(S.section === 'home' || S.section === 'favourites')) return;
+    if (S.loginOpen || S.serversOpen || S.syncOpen || S.whoOpen || !(S.section === 'home' || S.section === 'favourites')) return;
     var zone = cur, idx = Z[cur] && Z[cur].index;
     render();
     if (zone === 'rail' || !Z[zone]) focusZone('rail'); else focusZone(zone, idx || 0);
@@ -232,11 +239,11 @@
     var target = typeof exit === 'function' ? exit() : exit;
     if (target) { focusZone(target); return; }
     // Up from the top of any main screen reaches the Refresh button in the corner.
-    if (dir === 'up' && cur !== 'hdr' && cur !== 'rail' && Z.hdr && !S.inDetail && !S.loginOpen && !S.serversOpen && !S.syncOpen) { S.beforeHdr = cur; focusZone('hdr'); }
+    if (dir === 'up' && cur !== 'hdr' && cur !== 'rail' && Z.hdr && !S.inDetail && !S.loginOpen && !S.serversOpen && !S.syncOpen && !S.whoOpen) { S.beforeHdr = cur; focusZone('hdr'); }
   }
   function ok() { var z = Z[cur]; if (z && z.ok) z.ok(z.index); }
   function menu() { var z = Z[cur]; if (z && z.menu) z.menu(z.index); }
-  function resetZones() { for (var k in Z) if (k !== 'rail') delete Z[k]; }
+  function resetZones() { for (var k in Z) if (k !== 'rail' && k !== 'who' && k !== 'whob') delete Z[k]; }
 
   /** Virtualised list / grid. Only visible rows exist in the DOM. */
   function vzone(name, el, opts) {
@@ -403,17 +410,20 @@
   var railEls = [], railT;
   function renderRail() {
     var rail = $('#rail');
+    var me = C.Profiles.current(S.profiles);
     rail.innerHTML = '<div class="brand"><div class="b">' + LOGO + '</div><span>IPTV Player</span></div>' +
       NAV.map(function (n) { return '<div class="nav' + (S.section === n[0] ? ' sel' : '') + '">' + icon(n[2]) + '<span>' + n[1] + '</span></div>'; }).join('') +
+      '<div class="nav prof">' + pav(me) + '<span>' + esc(me.name) + '<small>Switch profile</small></span></div>' +
       '<div class="rail-foot">' + (S.refreshing ? 'Updating library…' : S.raw.live ? 'Library updated ' + ago(S.raw.live.cachedAt) : '') + '</div>';
     railEls = [].slice.call(rail.querySelectorAll('.nav'));
     var idx = NAV.findIndex(function (n) { return n[0] === S.section; });
     listZone('rail', railEls, {
       index: Math.max(0, idx),
-      exits: { right: function () { clearTimeout(railT); var n = NAV[Z.rail.index][0]; if (n !== S.section) go(n, true); return S.contentZone; } },
-      ok: function (i) { if (NAV[i][0] !== S.section) go(NAV[i][0]); focusZone(S.contentZone) || focusZone('rail'); },
+      exits: { right: function () { clearTimeout(railT); if (Z.rail.index >= NAV.length) return S.contentZone; var n = NAV[Z.rail.index][0]; if (n !== S.section) go(n, true); return S.contentZone; } },
+      ok: function (i) { if (i >= NAV.length) { whoIsWatching(false); return; } if (NAV[i][0] !== S.section) go(NAV[i][0]); focusZone(S.contentZone) || focusZone('rail'); },
       onFocus: function (i) {
         clearTimeout(railT);
+        if (i >= NAV.length) return;
         if (NAV[i][0] !== S.section) railT = setTimeout(function () { go(NAV[i][0], true); }, 260);
       },
     });
@@ -1334,6 +1344,8 @@
     var nb = S.servers ? S.servers.length - 1 : 0;
     var items = [
       { l: 'Account', d: (conn ? conn.username : '') + cons, v: acc.status || '' },
+      { l: 'Profiles', d: S.profiles.list.map(function (x) { return x.name; }).join(', ') + '  ·  each person has their own favourites, Continue Watching and teams', v: 'Manage', act: function () { whoIsWatching(true); } },
+      { l: 'Ask "Who\'s watching?" at start', d: 'Only when there\'s more than one profile', v: S.profiles.ask !== false ? 'On' : 'Off', act: function () { S.profiles.ask = S.profiles.ask === false; saveProfiles(); } },
       { l: 'Sync devices', d: !C.Sync.configured() ? 'Not available in this version' : S.sync2.space ? (S.sync2.error ? S.sync2.error : S.sync2.last ? 'Synced ' + agoText(S.sync2.last) + '. Favourites, Continue Watching and teams match your Mac.' : 'On') : 'Keep favourites, Continue Watching and teams the same as your Mac', v: S.sync2.space ? 'On' : 'Set up', act: openSync },
       { l: 'Server addresses', d: nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.', v: nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add', act: openServers },
       { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
@@ -1357,7 +1369,7 @@
     var els = [].slice.call(list.children);
     listZone('settings', els, { index: Z.settings ? Z.settings.index : 0, exits: { left: 'rail' },
       scroll: function (e) { list.scrollTop = Math.max(0, e.offsetTop - list.clientHeight * 0.4); },
-      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings' && !S.serversOpen && !S.syncOpen) { render(); focusZone('settings', i); } } } });
+      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings' && !S.serversOpen && !S.syncOpen && !S.whoOpen) { render(); focusZone('settings', i); } } } });
     S.contentZone = 'settings';
   }
   function applyFilter() { saveSettings(); rebuildAll(); renderRail(); toast('Filter updated'); }
@@ -1524,6 +1536,107 @@
     });
   }
 
+  // ───────────── Profiles ("Who's watching?") ─────────────
+  function pav(x, big) { return '<span class="pav' + (big ? ' big' : '') + '" style="background:' + esc(x.color || '#C70000') + '">' + esc(C.Profiles.initial(x)) + '</span>'; }
+  function switchProfile(id) {
+    if (id === S.profiles.currentId) return;
+    try { localStorage.setItem(libKey(), JSON.stringify(S.lib)); } catch (e) {}
+    S.profiles.currentId = id; saveProfiles();
+    S.lib = C.Library.normalize(loadJSON(libKey(), null));
+    SHARED_PREFS.forEach(function (k) { var p = S.lib.prefs && S.lib.prefs[k]; if (p) S.settings[k] = p.v; });
+    save('settings', S.settings, 200); applyTheme();
+    S.teamMatches = null; if (typeof rebuildAll === 'function') rebuildAll();
+    toast('Switched to ' + C.Profiles.current(S.profiles).name);
+    scheduleSync(300);
+  }
+  /** Full-screen profile picker. manage = edit mode (OK opens a profile's settings). */
+  function whoIsWatching(manage) {
+    var el = $('#login'), backZone = cur, backIdx = Z[cur] && Z[cur].index;
+    S.whoOpen = true; el.classList.remove('hidden');
+    var pinFor = null, pinMsg = '';
+    function close(switched) {
+      S.whoOpen = false; el.classList.add('hidden'); el.innerHTML = ''; delete Z.who; delete Z.whob;
+      renderRail(); render();
+      if (switched) { focusZone(S.contentZone) || focusZone('rail'); } else { focusZone(backZone, backIdx) || focusZone(S.contentZone) || focusZone('rail'); }
+    }
+    var onBack = function () { if (pinFor) { pinFor = null; paint(0); S.backStack.push(onBack); return; } close(false); };
+    S.backStack.push(onBack);
+    function paint(fi) {
+      var list = S.profiles.list;
+      if (pinFor) {
+        el.innerHTML = '<div class="login-card who-card"><div class="who-grid">' + '<div class="who-p">' + pav(pinFor, true) + '<b>' + esc(pinFor.name) + '</b></div></div>' +
+          '<h1 style="text-align:center">Enter PIN</h1><div class="field f"><label>PIN</label><input id="wpin" type="password" inputmode="numeric" maxlength="8"></div><div id="werr">' + pinMsg + '</div>' +
+          '<div style="display:flex;gap:1.2rem"><div class="btn primary f" style="flex:1;justify-content:center">Open profile</div><div class="btn f" style="flex:1;justify-content:center">Cancel</div></div></div>';
+        var els = [].slice.call(el.querySelectorAll('.f')), inp = $('#wpin');
+        var tryPin = function () { if (C.Profiles.checkPin(pinFor, inp.value)) { var id = pinFor.id; pinFor = null; switchProfile(id); S.backStack.pop(); close(true); } else { pinMsg = '<div class="err"><b>That PIN isn\'t right.</b></div>'; paint(0); } };
+        inp.onEnterKey = tryPin;
+        listZone('who', els, { ok: function (i) { if (i === 0) inp.focus(); else if (i === 1) tryPin(); else { pinFor = null; pinMsg = ''; paint(0); } } });
+        focusZone('who', 0); return;
+      }
+      el.innerHTML = '<div class="who-wrap"><div class="logo-mark" style="margin:0 auto 2.4rem">' + LOGO + '</div><h1>' + (manage ? 'Manage profiles' : 'Who\'s watching?') + '</h1>' +
+        '<div class="who-grid">' + list.map(function (x) { return '<div class="who-p f' + (manage ? ' edit' : '') + '">' + pav(x, true) + (manage ? '<span class="who-edit">✎</span>' : '') + '<b>' + esc(x.name) + '</b>' + (x.pin ? '<small>🔒 PIN</small>' : '<small>&nbsp;</small>') + '</div>'; }).join('') +
+        (list.length < 8 ? '<div class="who-p f add"><span class="pav big add">+</span><b>Add profile</b><small>&nbsp;</small></div>' : '') + '</div>' +
+        '<div class="who-actions"><div class="btn f">' + (manage ? 'Done' : 'Manage profiles') + '</div></div></div>';
+      var els = [].slice.call(el.querySelectorAll('.f')), n = list.length, hasAdd = n < 8;
+      var tiles = els.slice(0, n + (hasAdd ? 1 : 0)), btn = els[els.length - 1];
+      listZone('who', tiles, { horizontal: true, index: Math.min(fi || 0, tiles.length - 1), exits: { down: 'whob' }, ok: function (i) {
+        if (i === n) { editProfile(null); return; }
+        var x = list[i];
+        if (manage) { editProfile(x); return; }
+        if (x.pin) { pinFor = x; pinMsg = ''; paint(0); return; }
+        switchProfile(x.id); S.backStack.pop(); close(true);
+      } });
+      listZone('whob', [btn], { exits: { up: 'who' }, ok: function () { manage = !manage; paint(0); } });
+      focusZone('who', fi || Math.max(0, list.findIndex(function (x) { return x.id === S.profiles.currentId; })));
+    }
+    /** Add (x = null) or edit a profile on the TV: name, colour, picture, PIN, delete. */
+    function editProfile(x) {
+      var isNew = !x, st = { name: x ? x.name : '', color: x ? x.color : C.Profiles.COLORS[S.profiles.list.length % C.Profiles.COLORS.length], emoji: x ? x.emoji || '' : '', pinOff: false }, armed = false, msg = '';
+      var EM = [''].concat(C.Profiles.EMOJI);
+      function draw(fi) {
+        var prev = { name: st.name || '?', color: st.color, emoji: st.emoji };
+        el.innerHTML = '<div class="login-card who-card"><div style="display:flex;align-items:center;gap:2rem">' + pav(prev, true) + '<h1>' + (isNew ? 'Add a profile' : 'Edit profile') + '</h1></div>' +
+          '<div class="field f"><label>Name</label><input id="wname" maxlength="20" value="' + esc(st.name) + '"></div>' +
+          '<div class="setting f"><div class="l"><b>Colour</b><small>OK to change</small></div><div class="v"><span class="pav" style="background:' + st.color + ';width:3.2rem;height:3.2rem"></span></div></div>' +
+          '<div class="setting f"><div class="l"><b>Picture</b><small>OK to change</small></div><div class="v" style="font-size:2.6rem">' + (st.emoji || 'Initial') + '</div></div>' +
+          (x && x.pin && !st.pinOff ? '<div class="setting f"><div class="l"><b>PIN lock is on</b><small>OK to remove</small></div><div class="v">Remove</div></div>'
+            : '<div class="field f"><label>PIN lock (optional, 4–8 digits)</label><input id="wpin1" type="password" inputmode="numeric" maxlength="8"></div>') +
+          '<div id="werr">' + msg + '</div><div style="display:flex;gap:1.2rem"><div class="btn primary f" style="flex:1;justify-content:center">' + (isNew ? 'Add profile' : 'Save') + '</div>' +
+          (!isNew && S.profiles.list.length > 1 ? '<div class="btn f" style="flex:1;justify-content:center">' + (armed ? 'Press OK again to delete' : 'Delete profile') + '</div>' : '') +
+          '<div class="btn f" style="flex:1;justify-content:center">Cancel</div></div></div>';
+        var els = [].slice.call(el.querySelectorAll('.f')), name = $('#wname'), p1 = $('#wpin1');
+        name.oninput = function () { st.name = name.value; };
+        listZone('who', els, { index: fi || 0, ok: function (i) {
+          st.name = name.value;
+          if (i === 0) { name.focus(); return; }
+          if (i === 1) { var c = C.Profiles.COLORS; st.color = c[(c.indexOf(st.color) + 1) % c.length]; draw(1); return; }
+          if (i === 2) { st.emoji = EM[(EM.indexOf(st.emoji) + 1) % EM.length]; draw(2); return; }
+          if (i === 3) { if (p1) p1.focus(); else { st.pinOff = true; draw(3); } return; }
+          var b = els[i].textContent;
+          if (/Cancel/.test(b)) { paint(0); return; }
+          if (/delete/i.test(b)) {
+            if (!armed) { armed = true; draw(i); return; }
+            var wasCur = x.id === S.profiles.currentId;
+            C.Profiles.remove(S.profiles, x.id); saveProfiles(); localStorage.removeItem(C.Profiles.libKey(x.id));
+            if (wasCur) { S.lib = C.Library.normalize(loadJSON(libKey(), null)); rebuildAll(); }
+            scheduleSync(300); toast('Profile deleted'); paint(0); return;
+          }
+          var nm = String(st.name || '').trim(); if (!nm) { msg = '<div class="err"><b>Please type a name.</b></div>'; draw(0); return; }
+          var pin = p1 && p1.value;
+          if (pin && !/^\d{4,8}$/.test(pin)) { msg = '<div class="err"><b>PIN must be 4–8 digits.</b></div>'; draw(3); return; }
+          var fields = { name: nm, color: st.color, emoji: st.emoji };
+          if (pin) fields.pin = C.Profiles.hashPin(pin); else if (st.pinOff) fields.pin = null;
+          if (isNew) { var nx = C.Profiles.add(S.profiles, nm, st.color, st.emoji); if (fields.pin) C.Profiles.update(S.profiles, nx.id, { pin: fields.pin }); }
+          else C.Profiles.update(S.profiles, x.id, fields);
+          saveProfiles(); scheduleSync(300); toast(isNew ? 'Profile added' : 'Saved'); paint(0);
+        } });
+        focusZone('who', fi || 0);
+      }
+      draw(0);
+    }
+    paint(0);
+  }
+
   /** Server addresses: the main one plus up to 3 backups; times them and switches to the fastest on request. */
   function openServers() {
     if (!A || !A.servers) { toast('Needs the Fire TV app'); return; }
@@ -1604,6 +1717,7 @@
       render();
       focusZone(S.contentZone) || focusZone('rail');
       loader(false);
+      if (S.profiles.list.length > 1 && S.profiles.ask !== false) whoIsWatching(false);
       return loadKind('movie').catch(function () {}).then(function () { return loadKind('series').catch(function () {}); });
     }, function (e) {
       loader(false);

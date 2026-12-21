@@ -367,3 +367,24 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 .card-ep .eps { font-size: 1.2rem; color: var(--text-2); }
 .card-ep.focus { transform: scale(1.04); }
 .chip.sel { box-shadow: inset 0 0 0 .25rem var(--accent); }
+
+/* ───────── Profiles ───────── */
+.pav { width: 3.6rem; height: 3.6rem; border-radius: 50%; display: inline-grid; place-items: center; flex: none; color: #fff; font-weight: 800; font-size: 1.6rem; box-shadow: inset 0 0 0 .2rem rgba(255,255,255,.12); }
+.pav.big { width: 13rem; height: 13rem; font-size: 5.6rem; }
+.pav.add { background: var(--glass) !important; color: var(--pale); font-weight: 300; }
+.nav.prof { margin-top: auto; }
+.nav.prof span small { display: block; font-size: 1.1rem; color: var(--text-2); font-weight: 500; }
+.nav.prof .pav { width: 3rem; height: 3rem; font-size: 1.3rem; }
+.who-wrap { text-align: center; }
+.who-wrap h1 { font-size: 4.2rem; font-weight: 500; margin-bottom: 4rem; }
+.who-grid { display: flex; justify-content: center; gap: 4rem; flex-wrap: wrap; max-width: 110rem; margin: 0 auto; }
+.who-p { display: flex; flex-direction: column; align-items: center; gap: 1.4rem; width: 15rem; position: relative; border-radius: 2rem; padding: 1rem 0; }
+.who-p b { font-size: 2rem; font-weight: 600; color: var(--text-2); }
+.who-p small { font-size: 1.3rem; color: var(--text-2); }
+.who-p.focus { outline: none; }
+.who-p.focus .pav { box-shadow: 0 0 0 .5rem var(--pale); transform: scale(1.06); }
+.who-p.focus b { color: var(--text); }
+.who-p.edit .pav { opacity: .55; }
+.who-edit { position: absolute; top: 5.4rem; left: 50%; transform: translateX(-50%); font-size: 3.6rem; color: #fff; }
+.who-actions { margin-top: 4rem; display: flex; justify-content: center; }
+.who-card { width: 64rem; }

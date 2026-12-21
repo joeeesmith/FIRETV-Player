@@ -842,6 +842,79 @@
       configured() { return !!(this.CONFIG.projectId && this.CONFIG.apiKey); } };
   })();
 
+  // ───────────────────────────── Profiles ("Who's watching?") ─────────────────────────────
+  // One IPTV login, several people. Each profile has its own favourites, history, teams and preferences.
+  // The first profile ("main") keeps the original storage names, so existing data carries straight over.
+  const Profiles = (function () {
+    const COLORS = ['#C70000', '#00A7A0', '#00558C', '#00E07E', '#00879A', '#D0D3FF', '#F5C451', '#7B5CFF'];
+    const EMOJI = ['😀', '😎', '🦁', '🐯', '🦊', '🐼', '🐸', '🐙', '🦄', '🐝', '⚽', '🏆', '🎮', '🎬', '🍿', '⭐'];
+    const now = () => Date.now();
+    const rid = () => { let s = ''; const c = 'abcdefghijklmnopqrstuvwxyz0123456789'; for (let i = 0; i < 10; i++) s += c[Math.floor(Math.random() * c.length)]; return s; };
+    /** Not real security (it's on the device anyway) — just keeps little fingers out of a profile. */
+    function hashPin(pin) { let h = 2166136261; for (const ch of 'halo:' + String(pin)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
+    function normalize(p) {
+      p = Object.assign({ v: 1, list: [], removed: {}, currentId: 'main', ask: true }, p || {});
+      p.list = (p.list || []).filter((x) => x && x.id && !(p.removed[x.id] >= (x.updatedAt || 0)));
+      if (!p.list.some((x) => x.id === 'main') && !(p.removed.main)) p.list.unshift({ id: 'main', name: 'Me', color: COLORS[0], emoji: '', updatedAt: 0 });
+      if (!p.list.length) p.list.push({ id: 'main', name: 'Me', color: COLORS[0], emoji: '', updatedAt: now() });
+      if (!p.list.some((x) => x.id === p.currentId)) p.currentId = p.list[0].id;
+      return p;
+    }
+    return {
+      COLORS, EMOJI, hashPin, normalize,
+      current(p) { return p.list.find((x) => x.id === p.currentId) || p.list[0]; },
+      get(p, id) { return p.list.find((x) => x.id === id) || null; },
+      add(p, name, color, emoji) {
+        const x = { id: rid(), name: String(name || 'Profile').trim().slice(0, 20) || 'Profile', color: color || COLORS[p.list.length % COLORS.length], emoji: emoji || '', kids: false, pin: null, updatedAt: now() };
+        p.list.push(x); return x;
+      },
+      update(p, id, fields) {
+        const x = p.list.find((y) => y.id === id); if (!x) return null;
+        Object.assign(x, fields, { updatedAt: now() });
+        if (fields.name !== undefined) x.name = String(fields.name).trim().slice(0, 20) || x.name;
+        return x;
+      },
+      remove(p, id) {
+        if (p.list.length <= 1) return false;
+        p.list = p.list.filter((x) => x.id !== id); p.removed[id] = now();
+        if (p.currentId === id) p.currentId = p.list[0].id;
+        return true;
+      },
+      checkPin(x, pin) { return !x.pin || x.pin === hashPin(pin); },
+      /** Where each profile's library is saved on this device. */
+      libKey(id) { return !id || id === 'main' ? 'library' : 'library@' + id; },
+      /** Each profile syncs to its own document; "main" uses the household's original one. */
+      spaceFor(space, id) { return !id || id === 'main' ? space : space + '-p-' + id; },
+      listSpace(space) { return space + '-profiles'; },
+      initial(x) { return x.emoji || String(x.name || '?').trim().charAt(0).toUpperCase() || '?'; },
+      /** Shared part only (which profile this device is on stays local). */
+      payload(p) { return { v: 1, list: p.list.map((x) => Object.assign({}, x)), removed: Object.assign({}, p.removed) }; },
+      merge(a, b) {
+        a = a || {}; b = b || {};
+        const removed = {};
+        for (const src of [a.removed || {}, b.removed || {}]) for (const k of Object.keys(src)) if (!removed[k] || src[k] > removed[k]) removed[k] = src[k];
+        const m = new Map();
+        for (const x of [...(a.list || []), ...(b.list || [])]) { const c = m.get(x.id); if (!c || (x.updatedAt || 0) > (c.updatedAt || 0)) m.set(x.id, x); }
+        const order = [...(a.list || []), ...(b.list || [])].map((x) => x.id).filter((id, i, arr) => arr.indexOf(id) === i);
+        const list = order.map((id) => m.get(id)).filter((x) => !(removed[x.id] >= (x.updatedAt || 0)));
+        return { v: 1, list, removed };
+      },
+      /** Pull, merge, push the profile list. Mutates p. → { changed } */
+      async sync(client, space, p) {
+        const doc = this.listSpace(space);
+        for (let i = 0; i < 4; i++) {
+          const remote = await client.getSpace(doc);
+          const merged = this.merge(this.payload(p), remote && remote.data);
+          const before = JSON.stringify(this.payload(p));
+          const apply = () => { p.list = merged.list; p.removed = merged.removed; normalize(p); return { changed: before !== JSON.stringify(this.payload(p)) }; };
+          if (remote && JSON.stringify(remote.data) === JSON.stringify(merged)) return apply();
+          if (await client.putSpace(doc, merged, remote && remote.updateTime)) return apply();
+        }
+        throw new Error('Sync is busy — try again in a moment');
+      },
+    };
+  })();
+
   const Episodes = {
     next(details, ep) { const i = details.episodes.findIndex((e) => e.id === ep.id); return i >= 0 && i + 1 < details.episodes.length ? details.episodes[i + 1] : null; },
     previous(details, ep) { const i = details.episodes.findIndex((e) => e.id === ep.id); return i > 0 ? details.episodes[i - 1] : null; },
@@ -1144,7 +1217,7 @@
     // filter & sections
     DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
     // user library
-    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, liveCapabilities, Sync, groupChannels, channelIdentity,
+    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, Profiles, liveCapabilities, Sync, groupChannels, channelIdentity,
     redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
     liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };
