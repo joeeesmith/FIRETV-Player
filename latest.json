@@ -1,0 +1,7 @@
+{
+  "version": "1.7.0",
+  "file": "iptv-player-1.7.0.asar",
+  "sha256": "e1a7e83b23c5cd1c1897188d293acf8e82cc6d1da28667894009817210ceedfa",
+  "electron": 37,
+  "notes": "TV guide, league headers, English audio and in-app updates."
+}
