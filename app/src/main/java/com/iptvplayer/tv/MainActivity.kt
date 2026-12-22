@@ -124,6 +124,8 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // Letting go of OK tells a short press from press-and-hold. Sent directly as well, in case the WebView drops its key-up.
+        if (event.action == KeyEvent.ACTION_UP && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)) jsKey("okup")
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU) return true
         return super.dispatchKeyEvent(event)
     }

@@ -191,7 +191,13 @@
     if (!creds) await tap('.try-demo');
     await until('.rb.play'); await wait(1500);
     const [a, b] = info.shot.split('-');
-    if (a === 'live') { await tap('[data-nav="live"]'); await tap('.mback.to-cats'); await tap('[data-cat="_all"]'); if (b) { await tap('.ch'); if (b === 'play') await tap('[data-a="watch"]'); } }
+    if (a === 'live') {
+      await tap('[data-nav="live"]');
+      if (b) await tap('[data-cat="_all"]');
+      if (b === 'detail') await tap('.chinfo');
+      if (b === 'play') await tap('.ch');
+      if (b === 'hold') $('.ch').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    }
     if (a === 'movies') { await tap('[data-nav="movies"]'); }
     if (a === 'movie') { await tap('[data-nav="movies"]'); await tap('.vbox .card'); if (b) await tap('.rb.play'); }
     if (a === 'series') { await tap('[data-nav="series"]'); await tap('.vbox .card'); }

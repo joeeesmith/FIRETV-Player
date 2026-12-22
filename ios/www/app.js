@@ -59,7 +59,7 @@
     filter: Object.assign({}, C.DEFAULT_FILTER), autoplayNext: true, autoplayCountdown: 10, liveFormat: 'ts', defaultAspect: 'auto',
     openFullscreen: false, audioLang: 'en', subtitleLang: '', subtitleSize: 100, scale: 1, autoRefreshHours: 24, epgMinutes: 60,
     pinHash: null, lockedCategories: [], lockSettings: false, teams: [],
-    theme: 'dark', size: 'standard', buffer: 'balanced',
+    theme: 'dark', size: 'standard', buffer: 'balanced', guideLayout: 'genre',
   };
   const LOGO = '<svg viewBox="0 0 120 120"><rect x="6" y="6" width="108" height="108" rx="26" fill="#D71920"/><ellipse cx="60" cy="30" rx="22" ry="6" fill="none" stroke="#fff" stroke-width="4"/><path d="M48 46 L84 66 L48 86 Z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/></svg>';
   const THEMES = [['dark', 'Dark'], ['light', 'Light'], ['grey', 'Greyscale']];
@@ -81,7 +81,7 @@
     sync: { busy: false, progress: null, warnings: [], error: null },
     showHidden: new Set(), unlocked: false,
     section: 'home', seriesCache: {}, movieCache: {}, epg: {}, lastEPG: null,
-    live: { cat: '_all', sel: null, q: '', scroll: 0 },
+    live: { cat: 'g:ent:bbc', sel: null, q: '', scroll: 0 },
     movies: { cat: '_all', sort: localStorage.getItem('movieSort') || 'newest', minRating: +(localStorage.getItem('movieMinRating') || 0), q: '', detail: null },
     series: { cat: '_all', sort: localStorage.getItem('seriesSort') || 'newest', minRating: +(localStorage.getItem('seriesMinRating') || 0), q: '', detail: null, season: null },
     favKind: 'live', search: { q: '', results: null }, pane: 'account',
@@ -192,21 +192,53 @@
   }
 
   // Context menu
-  function contextMenu(e, items) {
+  function contextMenu(e, items, title) {
     e.preventDefault();
     closeContextMenu();
     const m = document.createElement('div');
     m.className = 'ctx';
-    m.innerHTML = items.map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}">${esc(it.label)}</button>`)).join('');
+    if (MOBILE) { // a sheet from the bottom of the screen, with thumb-sized buttons
+      const bg = document.createElement('div');
+      bg.className = 'ctx ctx-bg';
+      bg.onclick = closeContextMenu;
+      document.body.appendChild(bg);
+      items = items.concat(['-', { label: 'Cancel', run: () => {} }]);
+      m.classList.add('ctx-sheet');
+    }
+    m.innerHTML = (title ? `<div class="ctx-h">${esc(title)}</div>` : '') + items.map((it, i) => (it === '-' ? '<hr>' : `<button data-i="${i}">${esc(it.label)}</button>`)).join('');
     document.body.appendChild(m);
+    m.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) { closeContextMenu(); items[+b.dataset.i].run(); } });
+    if (MOBILE) return;
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + 'px';
     m.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + 'px';
-    m.addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) { closeContextMenu(); items[+b.dataset.i].run(); } });
     setTimeout(() => document.addEventListener('mousedown', onDocDown), 0);
   }
   function onDocDown(e) { if (!e.target.closest('.ctx')) closeContextMenu(); }
   function closeContextMenu() { $$('.ctx').forEach((x) => x.remove()); document.removeEventListener('mousedown', onDocDown); }
+
+  // Press and hold works like a right-click everywhere a menu exists (channels, films, series, groups, favourites).
+  {
+    let t = null, x = 0, y = 0, held = false;
+    const stop = () => { clearTimeout(t); t = null; };
+    document.addEventListener('pointerdown', (e) => {
+      stop(); held = false;
+      if (e.button !== 0 || !e.isPrimary || e.target.closest('input,select,textarea,.ctx,#player')) return;
+      x = e.clientX; y = e.clientY;
+      const el = e.target;
+      t = setTimeout(() => {
+        t = null;
+        const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+        el.dispatchEvent(ev);
+        held = ev.defaultPrevented; // a menu opened, so letting go must not also count as a click
+      }, 500);
+    }, true);
+    document.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); }, true);
+    document.addEventListener('scroll', stop, true);
+    ['pointerup', 'pointercancel'].forEach((n) => document.addEventListener(n, stop, true));
+    document.addEventListener('touchend', (e) => { if (held) { e.preventDefault(); held = false; } }, { capture: true, passive: false });
+    document.addEventListener('click', (e) => { if (held) { held = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  }
 
   function modal(html, onMount) {
     const root = $('#modal-root');
@@ -367,7 +399,7 @@
     (ok || []).forEach((id) => { h[id] = { ok: true, at: now }; });
     (dead || []).forEach((id) => { h[id] = { ok: false, at: now }; });
     try { localStorage.setItem('feedHealth', JSON.stringify(h)); } catch (e) {}
-    feedHealthCache = null; S._dd = null;
+    feedHealthCache = null; S._dd = null; S._gt = null;
   }
   function dedupeLive(list) {
     if (S.settings && S.settings.groupDupes === false) return list;
@@ -385,6 +417,24 @@
     toast(on ? 'Added to Favourites' : 'Removed from Favourites');
     return on;
   }
+  // A channel entry stands for all its copies, so favourites and hiding always cover every one of them.
+  const isFavC = (c) => C.Library.isFavouriteChannel(S.lib, c);
+  function toggleFavC(c) {
+    const on = C.Library.toggleFavouriteChannel(S.lib, c);
+    saveLib();
+    toast(on ? `${c.name} added to Favourites` : `${c.name} removed from Favourites`);
+    return on;
+  }
+  function hideChannel(c, hide) {
+    C.Library.hideChannel(S.lib, c, hide);
+    saveLib();
+    rebuildSections();
+    const y = [$('.chlist .vscroll'), $('.catcol .list')].map((x) => (x ? x.scrollTop : 0));
+    renderMain();
+    [$('.chlist .vscroll'), $('.catcol .list')].forEach((x, i) => { if (x) x.scrollTop = y[i]; });
+    toast(hide ? `${c.name} hidden. It's in “Hidden channels” if you want it back.` : `${c.name} is back in the guide`);
+  }
+  const hiddenChannels = () => (S.catalog ? C.hiddenByUser(S.catalog.live || [], S.catalog.liveCategories || [], S.lib) : []);
   function setOverride(kind, id, value) {
     C.Library.setOverride(S.lib, kind, id, value);
     saveLib();
@@ -432,7 +482,10 @@
     S.seriesCache = (await N.read('seriesDetails')) || {};
     S.section = localStorage.getItem('section') || 'home';
     if (S.section === 'settings') S.section = 'home';
-    Object.assign(S.live, JSON.parse(localStorage.getItem('liveState') || '{}'), { q: '', sel: null });
+    { // v2 = the category → broadcaster → channel guide; anyone coming from an older version starts on it.
+      const ls = JSON.parse(localStorage.getItem('liveState') || '{}');
+      if (ls.v === 2 && ls.cat) S.live.cat = ls.cat;
+    }
     enterApp();
     revalidate();
     if (!S.catalog || C.needsRefresh(S.catalog.syncedAt, S.settings.autoRefreshHours)) refresh();
@@ -790,16 +843,18 @@
     };
     /** Live TV: Sports (Sky Sports, TNT, DAZN…), News, Kids… each opening to its sub-groups. */
     function drawGrouped() {
-      const groups = liveGroupsFor(sec);
-      state.open = state.open || { sports: true };
+      const genre = genreLayout();
+      const groups = genre ? guideFor(sec).slice() : liveGroupsFor(sec).slice();
+      state.open = state.open || (genre ? { [(String(state.cat).match(/^g:(\w+)/) || [])[1] || 'ent']: true } : { sports: true });
+      if (genre) groups.push({ id: 'provider', title: 'Provider’s own groups', subs: sec.categories.map((c) => { const p_ = C.splitCategoryName(c.name); return { id: 'c:' + c.id, catId: c.id, title: p_.title, code: p_.code, count: c.count }; }) });
       const sp = (s_) => `<button class="cat ${state.cat === s_.id ? 'active' : ''}" data-cat="${s_.id}">${icon(s_.icon)}<span class="name">${esc(s_.name)}</span>${s_.count != null ? `<span class="n">${fmt.n(s_.count)}</span>` : ''}</button>`;
       list.innerHTML = specials.map(sp).join('') + '<div class="sep"></div>'
         + groups.map((g) => {
           const open = !!state.open[g.id];
           const n = g.subs.reduce((a, x) => a + (x.count || 0), 0);
-          return `<button class="cat grp ${open ? 'open' : ''}" data-grp="${g.id}"><span class="name">${esc(g.title)}</span><span class="n">${fmt.n(n)}</span><span class="chev">›</span></button>`
+          return `<button class="cat grp ${open ? 'open' : ''}" data-grp="${g.id}">${g.code ? `<span class="code">${g.code}</span>` : ''}<span class="name">${esc(g.title)}</span><span class="n">${fmt.n(n)}</span><span class="chev">›</span></button>`
             + (open ? g.subs.map((x) => {
-              const id = x.brand ? x.id : x.catId;
+              const id = x.brand || x.folder ? x.id : x.catId;
               return `<button class="cat sub ${state.cat === id ? 'active' : ''}" data-cat="${esc(id)}">${x.code ? `<span class="code">${esc(x.code)}</span>` : ''}<span class="name">${esc(x.title)}</span><span class="n">${fmt.n(x.count || 0)}</span></button>`;
             }).join('') : '');
         }).join('');
@@ -815,6 +870,7 @@
       if (!b || b.dataset.cat.startsWith('_')) return;
       const id = b.dataset.cat, kind = sec.kind, cur = S.lib.overrides[`cat:${kind}:${id}`];
       const c = sec.categories.find((x) => x.id === id);
+      if (!c) return;
       const items = [];
       if (cur !== 'hide') items.push({ label: 'Hide this category', run: () => setCategoryOverride(kind, id, 'hide') });
       if (cur !== 'show' && c && c.isHidden) items.push({ label: 'Always show this category', run: () => setCategoryOverride(kind, id, 'show') });
@@ -942,7 +998,7 @@
     return (sec && sec.get(+id)) || ((S.catalog && S.catalog[key]) || []).find((x) => String(x.id) === String(id)) || null;
   }
   function openFavourite(kind, id) {
-    const it = findInCatalog(kind, id);
+    const it = (kind === 'live' && entryFor(id)) || findInCatalog(kind, id);
     if (!it) { toast('This item is no longer supplied by your provider'); return; }
     if (kind === 'live') playLive(it); else openDetail(kind, it.id);
   }
@@ -953,6 +1009,24 @@
     S._lg = C.liveGroups(sec, S.settings.filter.languages || []); S._lgFor = sec;
     return S._lg;
   }
+  // Default guide: category → broadcaster → channel. The provider's own groups are one setting (or one tap) away.
+  const genreLayout = () => S.settings.guideLayout !== 'provider';
+  function guideFor(sec) {
+    if (S._gt && S._gtFor === sec) return S._gt;
+    S._gt = C.guideTree(sec, S.settings.filter.languages || [], feedHealth()); S._gtFor = sec; S._gl = null;
+    return S._gt;
+  }
+  function folder(id) {
+    let first = null;
+    for (const g of guideFor(L())) for (const x of g.subs) { if (x.id === id) return x; first = first || x; }
+    return first;
+  }
+  /** The guide's entry (tidy name, backups) for a channel id. */
+  function entryFor(id) {
+    if (genreLayout()) { guideFor(L()); if (!S._gl) S._gl = C.guideLookup(S._gt); if (S._gl[id]) return S._gl[id]; }
+    return L().get(+id);
+  }
+  const entriesFor = (list) => { const seen = new Set(); return list.map((x) => entryFor(x.id)).filter((c) => c && !seen.has(c.id) && seen.add(c.id)); };
   function brandSub(id) {
     for (const g of liveGroupsFor(L())) for (const x of g.subs) if (x.brand && x.id === id) return x;
     return null;
@@ -960,12 +1034,14 @@
   function liveChannels() {
     const st = S.live, sec = L();
     let list;
-    if (st.cat === '_all') list = sec.items;
+    if (String(st.cat).startsWith('g:')) list = (folder(st.cat) || { channels: [] }).channels;
+    else if (st.cat === '_hidden') list = hiddenChannels();
+    else if (st.cat === '_all') list = sec.items;
     else if (String(st.cat).startsWith('b:')) list = (brandSub(st.cat) || { channels: [] }).channels;
-    else if (st.cat === '_fav') list = C.Library.favourites(S.lib, 'live').map((f) => sec.get(+f.id)).filter(Boolean);
-    else if (st.cat === '_recent') list = C.Library.recent(S.lib, 'live', 50).map((r) => sec.get(+r.id)).filter(Boolean);
+    else if (st.cat === '_fav') list = entriesFor(C.Library.favourites(S.lib, 'live'));
+    else if (st.cat === '_recent') list = entriesFor(C.Library.recent(S.lib, 'live', 50));
     else list = sec.inCategory(st.cat);
-    if (st.cat !== '_fav' && st.cat !== '_recent') list = dedupeLive(list);
+    if (!/^(_fav|_recent|_hidden|g:)/.test(st.cat)) list = dedupeLive(list);
     const q = C.fold(st.q.trim());
     if (q) { const terms = q.split(/\s+/); list = list.filter((c) => { const n = C.fold(c.name); return terms.every((t) => n.includes(t)) || String(c.number) === st.q.trim(); }); }
     return list;
@@ -973,10 +1049,14 @@
   function liveTitle() {
     const st = S.live;
     if (String(st.cat).startsWith('b:')) return (brandSub(st.cat) || {}).title || 'Channels';
-    return { _all: 'All channels', _fav: 'Favourite channels', _recent: 'Recently watched' }[st.cat] || (L().categories.find((c) => c.id === st.cat) || {}).name || 'Channels';
+    if (String(st.cat).startsWith('g:')) return (folder(st.cat) || {}).title || 'Channels';
+    return { _hidden: 'Hidden channels', _all: 'All channels', _fav: 'Favourite channels', _recent: 'Recently watched' }[st.cat] || (L().categories.find((c) => c.id === st.cat) || {}).name || 'Channels';
   }
   function renderLive(main) {
-    const sec = L();
+    const sec = L(), hid = C.Library.hiddenChannels(S.lib).length ? hiddenChannels().length : 0;
+    // Keep the highlighted folder real: switched layout, or a folder that's gone, falls back to the first one.
+    if (genreLayout() && String(S.live.cat).startsWith('g:')) { const f = folder(S.live.cat); if (f) S.live.cat = f.id; }
+    if ((!genreLayout() && String(S.live.cat).startsWith('g:')) || (S.live.cat === '_hidden' && !hid)) S.live.cat = genreLayout() ? (folder('') || { id: '_all' }).id : '_all';
     main.innerHTML = '<div class="view"><div class="cols"></div></div>';
     const cols = $('.cols', main);
     const specials = [
@@ -984,13 +1064,14 @@
       { id: '_fav', name: 'Favourites', icon: 'heart', count: C.Library.favourites(S.lib, 'live').length },
       { id: '_recent', name: 'Recently watched', icon: 'clock' },
     ];
+    if (hid) specials.push({ id: '_hidden', name: 'Hidden channels', icon: 'eyeoff', count: hid });
     const mid = document.createElement('div');
     mid.style.cssText = 'width:var(--midw);flex:none;display:flex;flex-direction:column;border-right:1px solid var(--border);background:var(--pane)';
     const detail = document.createElement('div');
     detail.className = 'live-detail';
-    cols.append(categoryColumn(sec, S.live, specials, () => { localStorage.setItem('liveState', JSON.stringify({ cat: S.live.cat })); drawList(); mpane(cols, 'chans'); }), mid, detail);
+    cols.append(categoryColumn(sec, S.live, specials, () => { localStorage.setItem('liveState', JSON.stringify({ cat: S.live.cat, v: 2 })); drawList(); mpane(cols, 'chans'); }), mid, detail);
     if (MOBILE) {
-      cols.dataset.mp = S.live.mp || 'chans';
+      cols.dataset.mp = S.live.mp || 'cats';
       cols.insertAdjacentHTML('beforeend', `<button class="mback to-cats" data-mp="cats">${icon('back')} Groups</button><button class="mback to-chans" data-mp="chans">${icon('back')} Channels</button>`);
       $$('.mback', cols).forEach((b) => { b.onclick = () => mpane(cols, b.dataset.mp, S.live); });
     }
@@ -1005,7 +1086,7 @@
         <span class="num mono">${c.number != null ? c.number : ''}</span>
         <span class="logo-box">${c.logo ? `<img src="${esc(c.logo)}" loading="lazy" alt="">` : `<span class="muted tiny">${esc(initials(c.name))}</span>`}</span>
         <span class="nm">${esc(c.name)}</span>${c.feeds > 1 ? `<span class="feeds" title="${c.feeds} copies of this channel — the best one plays, the others are automatic backups">${c.feeds} feeds</span>` : ''}
-        <span class="flags">${c.hasArchive ? `<span title="Catch-up available">${icon('clock')}</span>` : ''}${sec.hiddenIds.has(c.id) ? `<span style="color:var(--warning)">${icon('eyeoff')}</span>` : ''}${isFav('live', c.id) ? `<span class="fav">${ficon('heart')}</span>` : ''}</span></div>`;
+        <span class="flags">${c.hasArchive ? `<span title="Catch-up available">${icon('clock')}</span>` : ''}${sec.hiddenIds.has(c.id) ? `<span style="color:var(--warning)">${icon('eyeoff')}</span>` : ''}${isFavC(c) ? `<span class="fav">${ficon('heart')}</span>` : ''}</span><button class="chinfo" title="What's on" aria-label="What's on">${icon('info')}</button></div>`;
     };
     function drawList() {
       $('.lt', mid).textContent = liveTitle();
@@ -1013,7 +1094,7 @@
       if (!S.catalog) { listBox.innerHTML = S.sync.busy ? loadingHTML('Loading channels…') : emptyHTML('live', 'No library yet', 'Refresh to load your channels.'); grid = null; return; }
       if (!list.length) {
         grid = null;
-        const msg = S.live.q ? 'Try a different name or channel number.' : S.live.cat === '_fav' ? 'Right-click a channel and choose Add to Favourites.'
+        const msg = S.live.q ? 'Try a different name or channel number.' : S.live.cat === '_fav' ? 'Press and hold a channel, then choose Add to Favourites.'
           : sec.hiddenCount ? `${fmt.n(sec.hiddenCount)} channels are hidden by your language filter. Use “Show hidden” to review them.` : 'Your provider didn\'t supply channels for this group.';
         listBox.innerHTML = emptyHTML('tv', S.live.q ? 'No matches' : 'No channels here', msg);
         return;
@@ -1023,13 +1104,23 @@
         const el = document.createElement('div'); listBox.appendChild(el);
         grid = trackGrid(new VGrid(el, {
           list: true, rowHeight: 52, pad: 8, render: row,
-          onClick: (c) => { S.live.sel = c.id; grid.refresh(); drawDetail(c); if (MOBILE) mpane(cols, 'detail', S.live); },
-          onDblClick: (c) => playLive(c, list),
-          onContext: (c, i, e) => contextMenu(e, [
-            { label: 'Watch', run: () => playLive(c, list) },
-            { label: isFav('live', c.id) ? 'Remove from Favourites' : 'Add to Favourites', run: () => { toggleFav('live', c.id, c.name, c.logo); grid.refresh(); } },
-            '-', ...overrideItems('live', c.id),
-          ]),
+          onClick: (c, i, e) => { // choosing a channel opens it; the ⓘ button shows what's on
+            S.live.sel = c.id;
+            if (e.target.closest('.chinfo')) { grid.refresh(); drawDetail(c); mpane(cols, 'detail', S.live); return; }
+            if (e.detail > 1) return; // second half of a double-click
+            grid.refresh(); drawDetail(c); playLive(c, list);
+          },
+          onContext: (c, i, e) => {
+            const mine = C.feedIds(c).some((id) => S.lib.overrides[`live:${id}`] === 'hide');
+            contextMenu(e, [
+              { label: 'Watch', run: () => playLive(c, list) },
+              { label: 'What\'s on', run: () => { S.live.sel = c.id; grid && grid.refresh(); drawDetail(c); mpane(cols, 'detail', S.live); } },
+              { label: isFavC(c) ? 'Remove from Favourites' : 'Add to Favourites', run: () => { toggleFavC(c); if (S.live.cat === '_fav') drawList(); else grid && grid.refresh(); } },
+              '-',
+              mine ? { label: 'Show this channel again', run: () => hideChannel(c, false) } : { label: 'Hide channel', run: () => hideChannel(c, true) },
+              ...(!mine && sec.hiddenIds.has(c.id) ? overrideItems('live', c.id).slice(0, 1) : []),
+            ], c.name);
+          },
         }));
       }
       grid.setItems(list);
@@ -1049,7 +1140,7 @@
     };
     drawList();
     const sel = S.live.sel && (list.find((x) => x.id === S.live.sel || (x.alts || []).some((a) => a.id === S.live.sel)) || sec.get(S.live.sel));
-    if (sel) drawDetail(sel); else detail.innerHTML = emptyHTML('live', 'Select a channel', 'Choose a channel to see what\'s on. Double-click, or press Return, to watch.');
+    if (sel) drawDetail(sel); else detail.innerHTML = emptyHTML('live', 'Select a channel', 'Click a channel to watch it, or press ⓘ to see what\'s on. Press and hold for favourites and hiding.');
 
     async function drawDetail(c) {
       const token = ++detailToken;
@@ -1059,7 +1150,7 @@
         <div class="row" style="gap:18px;margin-top:24px">${art(c.logo, c.name, { fit: true, icon: 'tv', style: 'width:140px;height:92px;border-radius:16px;border:1px solid var(--border);flex:none' })}
           <div style="min-width:0"><h2 style="font-size:1.6em">${esc(c.name)}</h2><div class="muted" style="margin-top:4px">${[c.number != null ? `Ch ${c.number}` : '', sec.categoryName(c) || '', archive ? `${c.archiveDays}-day catch-up` : ''].filter(Boolean).map(esc).join(' · ')}</div></div></div>
         <div class="row"><button class="btn primary" data-a="watch">${ficon('play')} Watch live</button>
-          <button class="btn ghost" data-a="fav">${isFav('live', c.id) ? ficon('heart') + ' Favourited' : icon('heart') + ' Favourite'}</button>
+          <button class="btn ghost" data-a="fav">${isFavC(c) ? ficon('heart') + ' Favourited' : icon('heart') + ' Favourite'}</button>
           ${c.feeds > 1 ? `<button class="btn ghost" data-a="check" ${S.checking ? 'disabled' : ''}>${S.checking === c.id ? `<span class="spinner small"></span> Checking… ${esc(S.checkProgress || '')}` : `${icon('check')} Check the ${c.feeds} feeds`}</button>` : ''}</div>
         ${c.feeds > 1 ? `<div class="muted tiny">Best of ${c.feeds} copies of this channel. If one stops working, the player switches to the next automatically.</div>` : ''}`;
       detail.innerHTML = head() + loadingHTML('Loading guide…');
@@ -1068,7 +1159,7 @@
           const b = e.target.closest('[data-a],[data-tab],[data-catchup]');
           if (!b) return;
           if (b.dataset.a === 'watch') playLive(c, list.length ? list : [c]);
-          if (b.dataset.a === 'fav') { toggleFav('live', c.id, c.name, c.logo); drawDetail(c); grid && grid.refresh(); }
+          if (b.dataset.a === 'fav') { toggleFavC(c); drawDetail(c); grid && grid.refresh(); }
           if (b.dataset.a === 'epg') drawDetail(c, true);
           if (b.dataset.a === 'check') checkFeeds(c, () => { if (S.live.sel === c.id) { drawDetail(c); grid && grid.refresh(); } });
           if (b.dataset.tab) { tab = b.dataset.tab; paint(); }
@@ -1108,7 +1199,7 @@
     markFeeds(ok, dead);
     const sec = L(), catName = (id) => { const x = sec.categories.find((k) => k.id === id); return x ? x.name : ''; };
     const re = C.groupChannels(feeds, catName, feedHealth())[0];
-    if (re) Object.assign(c, { id: re.id, name: re.name, logo: re.logo, epgId: re.epgId, categoryId: re.categoryId, alts: re.alts, feeds: re.feeds });
+    if (re) Object.assign(c, { id: re.id, logo: re.logo, epgId: re.epgId, categoryId: re.categoryId, alts: re.alts, feeds: re.feeds });
     S.live.sel = c.id;
     toast(r && r.error ? (r.error.message || 'Couldn\'t check feeds') : `${ok.length} of ${feeds.length} feeds work${dead.length ? ' · broken ones moved to the back' : ''}`);
     repaint();
@@ -1633,6 +1724,7 @@
       if (t.tagName === 'SELECT' && /^\d+$/.test(t.value) && t.dataset.num !== undefined) v = Number(t.value);
       const rebuild = t.dataset.set.startsWith('filter.');
       setSetting(t.dataset.set, v, rebuild);
+      if (t.dataset.set === 'guideLayout') { S.live.cat = v === 'genre' ? 'g:ent:bbc' : '_all'; S.live.open = null; localStorage.setItem('liveState', JSON.stringify({ cat: S.live.cat, v: 2 })); }
       if (t.dataset.set === 'theme' || t.dataset.set === 'size') applyLook();
       paintPane(pane);
     });
@@ -1709,7 +1801,7 @@
         break;
       }
       case 'appearance':
-        html = card('Theme', `<div class="seg">${THEMES.map(([id, l]) => `<button data-act="theme:${id}" class="${(s.theme || 'dark') === id ? 'on' : ''}">${l}</button>`).join('')}</div>`, 'Greyscale also shows artwork in black and white.')
+        html = card('TV guide', srow('Layout', 'By category sorts channels into Entertainment, News, Sport and so on, then BBC, ITV, Sky…', select('guideLayout', s.guideLayout || 'genre', [['genre', 'By category (recommended)'], ['provider', 'Provider’s own groups']]))) + card('Theme', `<div class="seg">${THEMES.map(([id, l]) => `<button data-act="theme:${id}" class="${(s.theme || 'dark') === id ? 'on' : ''}">${l}</button>`).join('')}</div>`, 'Greyscale also shows artwork in black and white.')
           + (MOBILE ? '' : card('Screen size', `<div class="size-pick">${SIZES.map((x) => `<button data-act="size:${x.id}" class="${sizeOf(s.size).id === x.id ? 'on' : ''}"><span class="aa" style="font-size:${Math.round(26 * x.zoom)}px">Aa</span><b>${x.label}</b><small>${x.d}</small></button>`).join('')}</div>`, 'Shortcuts: ⌘+ bigger, ⌘− smaller, ⌘0 standard.'));
         break;
       case 'filtering': {
@@ -1725,7 +1817,7 @@
               + check('filter.inheritFromCategory', 'Also show items in categories that carry a marker', 'e.g. “Inception” inside the “ENG | Movies” category', f.inheritFromCategory))
           + check('filter.alwaysShowSports', 'Always show sports channels in Live TV, in any language', 'So you never miss a match that\'s only on a foreign channel', f.alwaysShowSports !== false)
           + `<div class="row"><span>Apply to</span>${[['live', 'Live TV'], ['movie', 'Movies'], ['series', 'TV Series']].map(([k, l]) => `<label class="check"><input type="checkbox" data-applies="${k}" ${f.appliesTo.includes(k) ? 'checked' : ''}>${l}</label>`).join('')}</div>`,
-          'Tip: right-click any category in Live TV, Movies or Series to hide it or always show it. Nothing is deleted — hidden items can be reviewed and restored at any time.')
+          'Tip: press and hold (or right-click) any category in Live TV, Movies or Series to hide it or always show it. Nothing is deleted — hidden items can be reviewed and restored at any time.')
           + card('Exclusions', `<div><div style="margin-bottom:8px">Always hide items or categories containing</div>${chips('filter.exclude', f.exclude, ['XXX', 'ADULT', '4K', 'PPV'])}</div>`)
           + card('Review hidden content', [['live', 'Live channels', 'live'], ['movie', 'Movies', 'movies'], ['series', 'Series', 'series']].map(([k, l, sec]) => srow(l, `${fmt.n(S.sections[k].hiddenCount)} hidden`, `<button class="btn ghost small" data-act="review" data-kind="${k}" data-sec="${sec}">Review</button>`)).join('')
             + srow('Manual corrections', `${Object.keys(S.lib.overrides).length} items or categories always shown or hidden by you`, `<button class="btn ghost small" data-act="reset-overrides" ${Object.keys(S.lib.overrides).length ? '' : 'disabled'}>Reset all</button>`)
@@ -2021,7 +2113,7 @@
       const d = S.seriesCache[r.seriesId];
       const ep = (d && d.episodes.find((e) => e.id === r.id)) || { id: r.id, season: r.season, number: r.episode, title: r.name, ext: r.ext, image: r.artwork };
       playEpisode(ep, s, true);
-    } else if (r.kind === 'live') { const c = findInCatalog('live', r.id) || { id: +r.id, name: r.name, logo: r.artwork }; playLive(c); }
+    } else if (r.kind === 'live') { const c = entryFor(r.id) || findInCatalog('live', r.id) || { id: +r.id, name: r.name, logo: r.artwork }; playLive(c); }
   }
 
   // ── Player UI
@@ -2213,14 +2305,14 @@
   }
   function toggleFavCurrent() {
     const s = S.player; if (!s) return;
-    if (s.kind === 'live' || s.kind === 'catchup') toggleFav('live', s.channel.id, s.channel.name, s.channel.logo);
+    if (s.kind === 'live' || s.kind === 'catchup') toggleFavC(s.channel);
     else if (s.kind === 'movie') toggleFav('movie', s.movie.id, s.movie.name, s.movie.poster);
     else toggleFav('series', s.series.id, s.series.name, s.series.cover);
     paintChrome();
   }
   function currentFav() {
     const s = S.player; if (!s) return false;
-    if (s.kind === 'live' || s.kind === 'catchup') return isFav('live', s.channel.id);
+    if (s.kind === 'live' || s.kind === 'catchup') return isFavC(s.channel);
     if (s.kind === 'movie') return isFav('movie', s.movie.id);
     return isFav('series', s.series.id);
   }

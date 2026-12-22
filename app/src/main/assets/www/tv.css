@@ -388,3 +388,13 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 .who-edit { position: absolute; top: 5.4rem; left: 50%; transform: translateX(-50%); font-size: 3.6rem; color: #fff; }
 .who-actions { margin-top: 4rem; display: flex; justify-content: center; }
 .who-card { width: 64rem; }
+
+/* Press-and-hold menu */
+#overlay.clear { background: rgba(3,9,17,.78); }
+.sheet-bg { position: absolute; inset: 0; display: grid; place-items: center; }
+.sheet { width: 52rem; background: var(--panel); border: 1px solid var(--line); border-radius: 2.4rem; padding: 2.4rem; display: flex; flex-direction: column; gap: .8rem; }
+.sheet-t { display: flex; align-items: center; gap: 1.6rem; font-size: 2.4rem; margin-bottom: 1rem; }
+.sheet-t .logo { width: 7rem; height: 5rem; display: grid; place-items: center; overflow: hidden; }
+.sheet-t .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sheet-b { padding: 1.5rem 2rem; border-radius: 1.4rem; background: var(--surface); font-size: 2rem; font-weight: 600; }
+.sheet-b.focus { background: var(--accent); color: var(--on-accent); }

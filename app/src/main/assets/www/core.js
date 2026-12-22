@@ -653,6 +653,16 @@
       return out;
     },
     setCategoryOverride(lib, kind, catId, value) { const k = `cat:${kind}:${catId}`; if (value) lib.overrides[k] = value; else delete lib.overrides[k]; lib.overridesAt = Date.now(); },
+    /** Favourite or hide a channel together with all its copies (HD, 4K, backups…). */
+    isFavouriteChannel(lib, c) { return feedIds(c).some((id) => this.isFavourite(lib, 'live', id)); },
+    toggleFavouriteChannel(lib, c) {
+      const on = feedIds(c).filter((id) => this.isFavourite(lib, 'live', id));
+      if (on.length) { on.forEach((id) => this.toggleFavourite(lib, 'live', id)); return false; }
+      return this.toggleFavourite(lib, 'live', c.id, c.name, c.logo);
+    },
+    hideChannel(lib, c, hide) { feedIds(c).forEach((id) => this.setOverride(lib, 'live', id, hide ? 'hide' : null)); },
+    /** Ids of channels the person hid themselves (not the ones the language filter hides). */
+    hiddenChannels(lib) { const o = this.overridesFor(lib, 'live'); return Object.keys(o).filter((id) => o[id] === 'hide'); },
     /** Saved preference shared between devices (teams, theme, buffering). Newest change wins. */
     setPref(lib, key, value) { lib.prefs = lib.prefs || {}; lib.prefs[key] = { v: value, t: Date.now() }; },
   };
@@ -663,6 +673,8 @@
   const QUALITY_WORDS = new Set(['hd', 'fhd', 'uhd', 'sd', '4k', '8k', 'raw', 'hevc', 'h265', 'h264', 'hdr', '50fps', '60fps', '25fps',
     '3840p', '2160p', '1080p', '1080i', '720p', 'vip', 'dolby', 'audio', 'atmos', 'backup', 'lq', 'hq', 'fps', 'multi', 'direct', 'ott', 'new']);
   const COUNTRY_RE = /^(uk|us|ie|de|it|es|fr|pt|nl|be|pl|ro|gr|tr|ar|al|ca|au|nz|se|no|dk|fi|br|mx|in|pk|za|ch|at|hu|cz|sk|hr|rs|bg|ru|ua|il|ex)$/;
+  /** Feed health comes as { ok } or 'ok' / 'dead': known-broken copies go last, known-good ones edge ahead. */
+  function healthRank(h) { return !h ? 0 : h === 'dead' || h.ok === false ? 100 : h === 'ok' || h.ok ? -0.5 : 0; }
   function channelIdentity(name, catName) {
     let f = fold(name).replace(/⚽/g, 'o');
     let prefix = '';
@@ -705,7 +717,7 @@
     });
     const rank = (x) => {
       const h = health[x.it.id];
-      return (h && h.ok === false ? 100 : 0) + (h && h.ok ? -0.5 : 0) + x.score + x.i / 1e6;
+      return healthRank(h) + x.score + x.i / 1e6;
     };
     return order.map((o) => {
       if (!o.key) return Object.assign({}, o.item, { alts: [], feeds: 1 });
@@ -899,6 +911,18 @@
         const list = order.map((id) => m.get(id)).filter((x) => !(removed[x.id] >= (x.updatedAt || 0)));
         return { v: 1, list, removed };
       },
+      /** Erase everything held for this household by the sync service (the profile list and every profile's document). */
+      async wipe(client, space, p) {
+        const list = this.listSpace(space), remote = await client.getSpace(list);
+        const ids = new Set(['main', ...p.list.map((x) => x.id), ...((remote && remote.data && remote.data.list) || []).map((x) => x.id), ...Object.keys(p.removed || {}), ...Object.keys((remote && remote.data && remote.data.removed) || {})]);
+        for (const doc of [...[...ids].map((id) => this.spaceFor(space, id)), list]) {
+          for (let i = 0; ; i++) {
+            const cur = await client.getSpace(doc);
+            if (!cur || await client.putSpace(doc, {}, cur.updateTime)) break;
+            if (i >= 3) throw new Error('Sync is busy — try again in a moment');
+          }
+        }
+      },
       /** Pull, merge, push the profile list. Mutates p. → { changed } */
       async sync(client, space, p) {
         const doc = this.listSpace(space);
@@ -1018,6 +1042,222 @@
     });
     return groups;
   }
+
+  // ───────────────────────────── TV guide: category → broadcaster folder → channel ─────────────────────────────
+  // Laid out like a set-top-box guide. Each channel is 'Title' or 'Title|alias|alias'; aliases are other ways providers
+  // write it. Every copy of a channel (HD, 4K, RAW, VIP…) becomes one entry with a fixed number.
+  // Folder: [id, title, channels, extra?] — extra is a pattern for the broadcaster's other channels, listed after these.
+  var GUIDE = [
+    ['ent', 'Entertainment', [
+      ['bbc', 'BBC', ['BBC One', 'BBC Two', 'BBC Three|bbc 3 cbbc', 'BBC Four|bbc 4 cbeebies', 'BBC Scotland', 'BBC Alba', 'BBC News|bbc news channel|bbc world news', 'BBC Parliament|bbc parlament'], /^bbc (?!earth|lifestyle)/],
+      ['itv', 'ITV', ['ITV1|itv', 'ITV2', 'ITV3', 'ITV4', 'ITVBe', 'ITV Quiz'], /^(itv|stv|utv)\b/],
+      ['c4', 'Channel 4', ['Channel 4|ch 4', 'E4', 'More4', '4Seven', 'Film4'], /^(channel 4|e4) /],
+      ['c5', 'Channel 5', ['Channel 5|ch 5|5', '5STAR', '5USA', '5ACTION', '5SELECT'], /^(channel 5|5) /],
+      ['sky', 'Sky', ['Sky Showcase', 'Sky Witness', 'Sky Atlantic', 'Sky Max', 'Sky Comedy', 'Sky Replay'], /^sky (arts?|crime|1|mix|2|living)( \d)?$/],
+      ['u', 'U / Warner Bros. Discovery', ['U&Dave|dave', 'U&Drama|drama', 'U&GOLD|gold', 'U&W|w|w watch|watch', 'U&Yesterday|yesterday', 'U&Alibi|alibi', 'Quest', 'Really', 'TLC'], /^(dmax|dave ja vu)$/],
+      ['other', 'Other Entertainment', ['GREAT! TV|great tv channel', 'GREAT! Romance', 'GREAT! Mystery', 'RealityXtra|reality xtra ie', 'Legend']],
+    ]],
+    ['docs', 'Documentaries', [
+      ['disc', 'Discovery', ['Discovery Channel|discovery', 'Discovery Science', 'Discovery Turbo', 'Animal Planet|animal plnt', 'Investigation Discovery|id'], /^discovery (?!home)/],
+      ['natgeo', 'National Geographic', ['National Geographic|nat geo|national geographic channel', 'Nat Geo Wild|national geographic wild']],
+      ['history', 'History', ['HISTORY|history channel', 'HISTORY2', 'PBS America', 'BBC Earth', 'Eden', 'Yesterday|u yesterday']],
+      ['other', 'Other Factual', ['Crime+ Investigation|crime and investigation|ci', 'Quest', 'Quest Red', 'Smithsonian Channel|smithsonian', 'Sky Documentaries', 'Sky Nature', 'Sky History']],
+    ]],
+    ['news', 'News', [
+      ['bbc', 'BBC', ['BBC News|bbc news channel|bbc world news', 'BBC Parliament|bbc parlament']],
+      ['sky', 'Sky', ['Sky News|sky news live']],
+      ['itvc4', 'ITV / Channel 4', ['ITV News', 'Channel 4 News']],
+      ['other', 'Other News', ['GB News', 'Talk|talk tv', 'CNN International|cnn', 'CNBC', 'Bloomberg|bloomberg eu|bloomberg tv', 'Al Jazeera English|al jazeera en|al jazeera', 'France 24|france 24 english|france 24 en', 'Euronews|euronews english', 'Sky News Arabia']],
+    ]],
+    ['sports', 'Sport', [
+      ['sky', 'Sky Sports', ['Sky Sports Main Event|sky sports main events', 'Sky Sports Premier League|sky sports pl', 'Sky Sports Football', 'Sky Sports Cricket', 'Sky Sports Golf', 'Sky Sports F1', 'Sky Sports Tennis', 'Sky Sports Action', 'Sky Sports Mix', 'Sky Sports News|sky sports news hq'], /^sky sports? ?/],
+      ['tnt', 'TNT Sports', ['TNT Sports 1|bt sport 1', 'TNT Sports 2|bt sport 2', 'TNT Sports 3|bt sport 3', 'TNT Sports 4|bt sport 4|bt sport espn'], /^(tnt|bt) sports?\b/],
+      ['euro', 'Eurosport', ['Eurosport 1|eurosport', 'Eurosport 2'], /^eurosport/],
+      ['premier', 'Premier Sports', ['Premier Sports 1', 'Premier Sports 2'], /^premier sports?\b/],
+      ['other', 'Other Sport', ['Racing TV|racing|racing uk', 'MUTV|manchester united|manchester united tv|man utd tv', 'LFCTV|liverpool tv|liverpool fc tv', 'Chelsea TV', 'BoxNation', 'Horse & Country|horse country tv|horse and country|horse and country tv']],
+    ]],
+    ['movies', 'Movies', [
+      ['sky', 'Sky Cinema', ['Sky Cinema Premiere|sky cinema premier|sky premiere', 'Sky Cinema Action|sky action', 'Sky Cinema Comedy', 'Sky Cinema Drama|sky drama', 'Sky Cinema Family|sky family', 'Sky Cinema Greats|sky greats', 'Sky Cinema Sci-Fi & Horror|sky cinema sci fi|sky cinema scifi horror|sky cinema scifi|sky sci fi|sky scfi hor|sky cinema sci fi and horror', 'Sky Cinema Thriller|sky thriller'], /^sky (cinema|adventure)/],
+      ['film4', 'Film4', ['Film4']],
+      ['great', 'GREAT! Movies', ['GREAT! Movies', 'GREAT! Action|great movies action', 'GREAT! Romance|great movies romance', 'GREAT! Mystery'], /^great (movies|classic)/],
+      ['other', 'Other Movies', ['TCM Movies|tcm', 'Talking Pictures TV|talking pictures']],
+    ]],
+    ['kids', 'Kids', [
+      ['bbc', 'BBC', ['CBBC', 'CBeebies']],
+      ['nick', 'Nickelodeon', ['Nickelodeon', 'Nick Jr.|nick junior', 'Nicktoons|nick toons'], /^nick /],
+      ['cn', 'Cartoon Network', ['Cartoon Network', 'Cartoonito'], /^boomerang$/],
+      ['other', 'Other Kids', ['Disney Channel', 'Disney Junior|disney jr', 'POP', 'POP MAX', 'Tiny POP', 'BabyTV']],
+    ]],
+    ['music', 'Music', [
+      ['mtv', 'MTV', ['MTV', 'MTV Music', 'MTV 80s', 'MTV 90s'], /^mtv /],
+      ['now', 'Now Music', ['Now 70s', 'Now 80s', 'Now 90s'], /^now (rock|\d0s)/],
+      ['other', 'Other Music', ['Clubland TV|clubland', 'Kerrang!|kerrang tv', 'Magic|magic tv', 'Box Hits', 'Trace Urban', 'Qello Concerts|qello']],
+    ]],
+    ['life', 'Lifestyle', [
+      ['food', 'Food & Cooking', ['Food Network', 'Good Food']],
+      ['home', 'Home & Property', ['HGTV', 'Discovery Home & Health|discovery home and health']],
+      ['travel', 'Travel & Lifestyle', ['Travel Channel', 'Fashion TV|ftv', 'Horse & Country|horse country tv|horse and country|horse and country tv', 'BBC Lifestyle']],
+    ]],
+    ['shop', 'Shopping', [
+      ['qvc', 'QVC', ['QVC|qvc uk', 'QVC Beauty', 'QVC Style', 'QVC Extra'], /^qvc /],
+      ['other', 'Other Shopping', ['TJC', 'Gems TV', 'Jewellery Maker', 'Ideal World'], /^(high street tv|best direct|jml|tv warehouse|craft extra|create and craft|hobby maker|must have ideas)/],
+    ]],
+  ];
+  var GUIDE_NUM = { one: '1', two: '2', three: '3', four: '4', five: '5' };
+  var GUIDE_HOME = /^(uk|gb|ie|en|eng|vip|now|4k|8k|hd|fhd|uhd|sd|raw|hevc)$/;
+  var GUIDE_FOREIGN = /^\W*(german|deutsch|france|french|spain|spanish|ital|portug|netherland|dutch|belg|poland|polish|roman|greek|greece|turk|arab|alban|canad|austral|usa?\b|swed|norw|denmark|danish|finland|brazil|latin|india|pakistan|africa|swiss|austria|hungar|czech|serb|croat|bulgar|russia|ukrain|israel)/;
+  var GUIDE_BOXSETS = /24\/7|\bseries\b|netflix|iplayer|itv ?x|apple tv|prime|sky store|reality show|sky mix|disney\+|paramount\+/;
+  var GUIDE_REGION = /^(bbc 1|bbc 2|itv 1|itv|channel 4|channel 5) (?=.*\b(london|scot|scotland|wales|ni|northern|north|south|east|west|yorks|yorkshire|yk|midlands|cambridge|oxford|channel|anglia|granada|border|central|meridian|tyne|westcountry)\b)/;
+  var guideIndex = null;
+  var GUIDE_KEEP = new Set(['direct', 'new', 'multi', 'audio']); // quality tags elsewhere, but real words in some channel names
+  var guideNoise = function (w) { return QUALITY_WORDS.has(w) && !GUIDE_KEEP.has(w); };
+  /** "UK: BBC ONE ᴴᴰ ◉ +1" → { key: "bbc 1", plus: true, code: "uk", title: "BBC ONE" } */
+  function guideName(name, folded) {
+    var f = (folded || fold(name)).replace(/⚽/g, 'o'), code = '';
+    var m = /^\s*([a-z0-9]{2,4})\s*[:|]+\s*:?\s*/.exec(f);
+    if (m) { code = m[1]; f = f.slice(m[0].length); }
+    var plus = /\+\s*1(?!\d)/.test(f);
+    if (plus) f = f.replace(/\+\s*1(?!\d)/, ' ');
+    var words = f.replace(/\((bk|backup)[^)]*\)/g, ' ').replace(/['’.]/g, '').replace(/[^a-z0-9+]+/g, ' ').split(' ').filter(function (w) { return w && !guideNoise(w) && !/^(\d{3,4}p|\+)$/.test(w); });
+    words = words.map(function (w) { return w === 'sport' ? 'sports' : GUIDE_NUM[w] || w; });
+    return { key: words.join(' '), plus: plus, code: code };
+  }
+  /** Readable name for channels that aren't in the fixed list: no country prefix, quality tags or symbols. */
+  function guideTitle(name, plus) {
+    var raw = String(name || '').normalize('NFKC').replace(/⚽/g, 'O').replace(/^\s*[A-Za-z0-9]{2,4}\s*[:|]+\s*:?\s*/, '');
+    if (plus) raw = raw.replace(/\+\s*1(?!\d)/, ' ');
+    var title = raw.replace(/[^\w\s&+!'’./:()-]+/g, ' ').split(/\s+/).filter(function (w) { return w && !guideNoise(w.toLowerCase()) && !/^(\d{3,4}p)$/i.test(w); }).join(' ');
+    return prettyChannel(title);
+  }
+  var collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  var squash = function (k) { return k.replace(/[ +]/g, ''); };
+  function buildGuideIndex() {
+    var exact = {}, extra = [];
+    GUIDE.forEach(function (cat, ci) {
+      var n = (ci + 1) * 100;
+      cat[2].forEach(function (fo) {
+        var fid = 'g:' + cat[0] + ':' + fo[0];
+        fo[2].forEach(function (spec, i) {
+          var names = spec.split('|'), slot = { cat: cat[0], folder: fid, title: names[0], number: ++n, order: i };
+          names.forEach(function (x) {
+            var k = squash(guideName(x).key);
+            (exact[k] = exact[k] || []).push(slot);
+          });
+        });
+        if (fo[3]) extra.push({ re: fo[3], folder: fid, cat: cat[0] });
+      });
+    });
+    return { exact: exact, extra: extra };
+  }
+  var GUIDE_CAPS = /\b(Uk|Us|Tv|Bbc|Itv|Stv|Utv|Bt|Tnt|Espn|Mtv|Nba|Nfl|Nhl|Mlb|Ufc|Wwe|Epl|Mutv|Lfc|Dazn|F1|Qvc|Tjc|Tcm|Cbs|Amc|Pbs|Hgtv|Dw|Trt|Rt|Nbc|Cnn|Cnbc|Gb|Id|Tlc|Rte|Ppv|Bfbs|Rmtv|Cmt|Vh1|S4c|Gbc|Jml|Ni|Atn|Tvc|Citv|Cbbc|Dmax)\b/g;
+  function prettyChannel(t) {
+    t = t.replace(/\s*[-:]\s*$/, '').trim();
+    if (t !== t.toUpperCase()) return t;
+    return t.toLowerCase().replace(/(^|[\s(/&+-])([a-z])/g, function (_, a, b) { return a + b.toUpperCase(); }).replace(GUIDE_CAPS, function (w) { return w.toUpperCase(); }).replace(/\bBein\b/g, 'beIN');
+  }
+  /**
+   * The default TV guide. → [{ id, title, subs: [{ id, title, count, channels, folder: true }] }]
+   * channels are ready to show: tidy name, guide number, best copy first with the rest in .alts.
+   * Folders and categories the provider has nothing for are left out. Other UK channels go in a "More…" folder, so
+   * nothing in the UK groups goes missing; other countries stay in the provider's own groups (liveGroups).
+   */
+  function guideTree(section, languages, health) {
+    guideIndex = guideIndex || buildGuideIndex();
+    health = health || {};
+    var catInfo = {}, folders = {};
+    section.categories.forEach(function (c) {
+      var f = sportFold(c.name), m = /^\s*([a-z0-9]{2,4})\s*\|/.exec(f), code = m ? m[1] : '';
+      catInfo[c.id] = { home: code ? GUIDE_HOME.test(code) : !GUIDE_FOREIGN.test(f), uk: /^(uk|gb|ie|en)$/.test(code), group: classifyLiveCategory(c.name), box: GUIDE_BOXSETS.test(f), ppv: /\bppv\b/.test(f) };
+    });
+    function put(fid, key, title, number, order, it, score, plus) {
+      var fo = folders[fid] || (folders[fid] = {}), k = key + (plus ? '+1' : '');
+      var e = fo[k] || (fo[k] = { title: key.charAt(0) === 'x' ? (guideTitle(title, plus) || title) + (plus ? ' +1' : '') : title + (plus ? ' +1' : ''), number: plus ? null : number, order: order + (plus ? 0.5 : 0), feeds: [] });
+      e.feeds.push({ it: it, rank: healthRank(health[it.id]) + score + e.feeds.length / 1e6 });
+    }
+    var none = { home: true, uk: false, group: 'ent', box: false, ppv: false };
+    section.items.forEach(function (it, n) {
+      var ci = catInfo[it.categoryId] || none;
+      if (!ci.home || /^\s*[#=*-]{2,}/.test(it.name)) return; // other countries, and "#### SPORT ####" divider rows
+      var g = guideName(it.name, section.keys && section.keys[n]);
+      if (!g.key || (g.code && !GUIDE_HOME.test(g.code))) return;
+      var score = channelIdentity(it.name, '').score, sq = squash(g.key);
+      var slots = guideIndex.exact[sq] || (/^(bbc1|itv|channel4)london$/.test(sq) ? guideIndex.exact[sq.replace('london', '')] : null);
+      if (slots) { slots.forEach(function (s) { put(s.folder, squash(s.title.toLowerCase()), s.title, s.number, s.order, it, score, g.plus); }); return; }
+      var name = it.name, k = 'x' + sq;
+      if (ci.ppv || /\b(ppv|events? \d)/.test(g.key)) { put('g:sports:ppv', k, name, null, 1000, it, score, g.plus); return; }
+      if (GUIDE_REGION.test(g.key)) { put(/^bbc/.test(g.key) ? 'g:ent:bbc' : /^itv/.test(g.key) ? 'g:ent:itv' : /^channel 4/.test(g.key) ? 'g:ent:c4' : 'g:ent:c5', k, name, null, 2000, it, score, g.plus); return; }
+      if (ci.box) { if (ci.uk) put('g:ent:box', k, name, null, 1000, it, score, g.plus); return; }
+      for (var i = 0; i < guideIndex.extra.length; i++) if (guideIndex.extra[i].re.test(g.key)) { put(guideIndex.extra[i].folder, k, name, null, 1000, it, score, g.plus); return; }
+      if (ci.uk) put('g:' + ci.group + ':more', k, name, null, 1000, it, score, g.plus);
+    });
+    // Sport also keeps every other sports broadcaster (DAZN, beIN, ESPN…) from any country, as separate folders.
+    var brands = [], branded = {}, sport = liveGroups(section, languages).filter(function (g) { return g.id === 'sports'; })[0];
+    if (sport) sport.subs.forEach(function (b) {
+      if (!b.brand || /^b:(sky|tnt|premier|euro|ppv|clubs)$/.test(b.id)) return;
+      brands.push({ id: 'g:sports:' + b.id.slice(2), title: b.title, list: b.channels });
+      b.channels.forEach(function (c) { branded[c.id] = 1; });
+    });
+    var ms = folders['g:sports:more'];
+    if (ms) Object.keys(ms).forEach(function (k) { if (branded[ms[k].feeds[0].it.id]) delete ms[k]; });
+    function make(fid, title) {
+      var fo = folders[fid]; if (!fo || !Object.keys(fo).length) return null;
+      var ch = Object.keys(fo).map(function (k) { return fo[k]; }).sort(function (a, b) { return a.order - b.order || (a.order >= 1000 ? collate.compare(a.title, b.title) : 0); }).map(function (e) {
+        var f = e.feeds.sort(function (a, b) { return a.rank - b.rank; });
+        var it = f[0].it, epg = it.epgId || (f.map(function (x) { return x.it.epgId; }).filter(Boolean)[0]) || it.epgId, logo = it.logo || (f.map(function (x) { return x.it.logo; }).filter(Boolean)[0]) || it.logo;
+        return Object.assign({}, it, { epgId: epg, logo: logo, name: e.title, number: e.number, alts: f.slice(1).map(function (x) { return x.it; }), feeds: f.length });
+      });
+      return { id: fid, title: title, count: ch.length, channels: ch, folder: true };
+    }
+    var out = [];
+    GUIDE.forEach(function (cat, ci) {
+      var subs = cat[2].map(function (fo) { return make('g:' + cat[0] + ':' + fo[0], fo[1]); });
+      if (cat[0] === 'sports') {
+        brands.forEach(function (b) {
+          var ch = groupChannels(b.list, function (id) { return section.catNames.get(id) || ''; }, health);
+          subs.push({ id: b.id, title: b.title, count: ch.length, channels: ch.map(function (c) {
+            var g = guideName(c.name);
+            return Object.assign({}, c, { number: null, name: (g.code && !GUIDE_HOME.test(g.code) ? g.code.toUpperCase() + ': ' : '') + ((guideTitle(c.name, g.plus) || c.name) + (g.plus ? ' +1' : '')) });
+          }), folder: true });
+        });
+        subs.push(make('g:sports:ppv', 'PPV & events'));
+      }
+      if (cat[0] === 'ent') subs.push(make('g:ent:box', '24/7 & box sets'));
+      subs.push(make('g:' + cat[0] + ':more', 'More ' + cat[1].toLowerCase()));
+      subs = subs.filter(Boolean);
+      if (subs.length === 1 && /:more$/.test(subs[0].id)) subs[0].title = 'All ' + cat[1].toLowerCase();
+      if (subs.length) out.push({ id: cat[0], title: cat[1], code: '0' + (ci + 1), subs: subs });
+    });
+    return out;
+  }
+  /** { channelId: entry } for every copy in the guide, so favourites and history can show the tidy name and backups too. */
+  function guideLookup(tree) {
+    var m = {};
+    tree.forEach(function (g) { g.subs.forEach(function (x) { (x.channels || []).forEach(function (c) { feedIds(c).forEach(function (id) { if (!m[id]) m[id] = c; }); }); }); });
+    return m;
+  }
+  /** Takes channels out of an already built guide (instant, where a full rebuild takes a moment on a Firestick). */
+  function guideDrop(tree, ids) {
+    var gone = {}; ids.forEach(function (id) { gone[id] = 1; });
+    return tree.map(function (g) {
+      return Object.assign({}, g, { subs: g.subs.map(function (x) {
+        if (!x.channels) return x;
+        var ch = x.channels.filter(function (c) { return !gone[c.id]; });
+        return ch.length === x.channels.length ? x : Object.assign({}, x, { channels: ch, count: ch.length });
+      }).filter(function (x) { return !x.channels || x.channels.length; }) });
+    }).filter(function (g) { return g.subs.length; });
+  }
+  /** Channels the person hid, one entry per channel, so they can be brought back. */
+  function hiddenByUser(items, categories, lib) {
+    var ids = {}; Library.hiddenChannels(lib).forEach(function (id) { ids[id] = 1; });
+    var list = (items || []).filter(function (c) { return ids[c.id]; });
+    if (!list.length) return [];
+    var sec = buildSection('live', list, categories, { filter: new ContentFilter({ enabled: false, appliesTo: [], exclude: [] }), includeLocked: true });
+    var map = guideLookup(guideTree(sec, [], {})), seen = {}, out = [];
+    list.forEach(function (c) { var e = map[c.id] || c; if (!seen[e.id]) { seen[e.id] = 1; out.push(e); } });
+    return out;
+  }
+  /** Every copy of a channel entry, so hiding or favouriting it covers them all. */
+  function feedIds(c) { return [c.id].concat((c.alts || []).map(function (a) { return a.id; })); }
 
   // ───────────────────────────── TV guide (XMLTV) & match finder ─────────────────────────────
 
@@ -1219,6 +1459,6 @@
     // user library
     Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, Profiles, liveCapabilities, Sync, groupChannels, channelIdentity,
     redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
-    liveGroups: liveGroups, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
+    liveGroups: liveGroups, guideTree: guideTree, guideLookup: guideLookup, guideDrop: guideDrop, hiddenByUser: hiddenByUser, feedIds: feedIds, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };
 });

@@ -66,7 +66,7 @@
   }
 
   // ───────────── State & persistence ─────────────
-  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', buffer: 'balanced', liveTab: null, liveSub: null };
+  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', buffer: 'balanced', liveTab: null, liveSub: null, guideLayout: 'genre' };
   function loadJSON(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   var S = {
     settings: Object.assign({}, DEFAULTS, loadJSON('settings', {})),
@@ -77,6 +77,8 @@
     raw: { live: null, movie: null, series: null },
     sec: {}, section: 'home', syncing: {}, epg: {}, sched: {}, lastPlayed: null, teamMatches: null,
   };
+  // Coming from an older version: start on the new category → broadcaster → channel guide.
+  if (S.settings.guideV !== 2) { S.settings.guideV = 2; S.settings.liveTab = S.settings.liveSub = null; }
   S.settings.filter = Object.assign(JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), S.settings.filter || {});
   S.lib = C.Library.normalize(loadJSON(C.Profiles.libKey(S.profiles.currentId), null));
   var saveTimers = {};
@@ -164,6 +166,9 @@
   function dur(s) { s = Math.max(0, Math.floor(s)); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + 'h ' + m + 'm' : m + 'm'; }
   function ago(t) { var d = (Date.now() - t) / 60000; return d < 1 ? 'just now' : d < 60 ? Math.floor(d) + ' min ago' : d < 1440 ? Math.floor(d / 60) + ' h ago' : Math.floor(d / 1440) + ' days ago'; }
   function isFav(kind, id) { return C.Library.isFavourite(S.lib, kind, id); }
+  // A channel entry stands for all its copies (HD, 4K, backups…), so favourites and hiding cover every one of them.
+  function isFavC(c) { return C.Library.isFavouriteChannel(S.lib, c); }
+  function toggleFavC(c) { var on = C.Library.toggleFavouriteChannel(S.lib, c); saveLib(); toast(on ? '♥ ' + cleanName(c.name) + ' added to Favourites' : cleanName(c.name) + ' removed from Favourites'); return on; }
   function toggleFav(kind, id, name, art) { var on = C.Library.toggleFavourite(S.lib, kind, id, name, art); saveLib(); toast(on ? '♥ Added to Favourites' : 'Removed from Favourites'); return on; }
 
   // ───────────── Catalogue loading (cache first, refresh in background) ─────────────
@@ -300,7 +305,7 @@
       },
       blur: function () { z.active = false; if (nodes[focused] && nodes[focused].firstChild) nodes[focused].firstChild.classList.remove('focus'); if (opts.onBlur) opts.onBlur(); },
       refreshItem: function (i) { if (nodes[i]) { nodes[i].innerHTML = opts.render(items[i], i); if (i === focused && z.active) nodes[i].firstChild.classList.add('focus'); } },
-      exits: opts.exits, ok: opts.ok, menu: opts.menu, onFocus: opts.onFocus, index: opts.index || 0,
+      exits: opts.exits, ok: opts.ok, menu: opts.menu, hold: !!opts.menu, onFocus: opts.onFocus, index: opts.index || 0,
     });
     focused = -1;
     top = Math.max(0, Math.floor(z.index / cols) * step - H * 0.38);
@@ -345,6 +350,7 @@
       blur: clear,
       exits: opts.exits,
       ok: function () { var r = rows[ri]; if (r.ok) r.ok(r.items[colIdx[ri]], colIdx[ri]); },
+      hold: true,
       menu: function () { var r = rows[ri]; if (r.menu) r.menu(r.items[colIdx[ri]], colIdx[ri], refresh); },
     });
     function clear() { var c = cell(); if (c) c.classList.remove('focus'); }
@@ -364,7 +370,7 @@
       },
       focus: function () { els.forEach(function (e, i) { e.classList.toggle('focus', i === z.index); }); var e = els[z.index]; if (e && opts.scroll) opts.scroll(e); },
       blur: function () { els.forEach(function (e) { e.classList.remove('focus'); }); },
-      exits: opts.exits, ok: opts.ok, menu: opts.menu, onFocus: opts.onFocus, index: opts.index || 0,
+      exits: opts.exits, ok: opts.ok, menu: opts.menu, hold: !!opts.menu, onFocus: opts.onFocus, index: opts.index || 0,
     });
     return z;
   }
@@ -386,11 +392,22 @@
     else if (k === 'ArrowDown' || code === 40) { e.preventDefault(); move('down'); }
     else if (k === 'ArrowLeft' || code === 37) { e.preventDefault(); move('left'); }
     else if (k === 'ArrowRight' || code === 39) { e.preventDefault(); move('right'); }
-    else if (k === 'Enter' || code === 13 || code === 23) { e.preventDefault(); ok(); }
+    else if (k === 'Enter' || code === 13 || code === 23) {
+      e.preventDefault();
+      if (e.repeat) return; // held down: the timer below decides
+      var z = Z[cur];
+      if (!z || !z.hold) { ok(); return; }
+      // Where a hold menu exists, a short press acts on release and a long press opens the menu.
+      clearTimeout(okTimer); okZone = cur;
+      okTimer = setTimeout(function () { okTimer = null; if (cur === okZone) menu(); }, 550);
+    }
     else if (k === 'Backspace' || k === 'Escape' || code === 8 || code === 27) { e.preventDefault(); if (window.tvBack() === 'exit' && !A) {} }
     else if (k === 'm' || k === 'ContextMenu') menu();
   });
-  window.tvKey = function (name) { if (name === 'menu') menu(); else if (name === 'play') ok(); };
+  var okTimer = null, okZone = null;
+  function okUp() { if (okTimer) { clearTimeout(okTimer); okTimer = null; if (cur === okZone) ok(); } }
+  document.addEventListener('keyup', function (e) { if (e.key === 'Enter' || e.keyCode === 13 || e.keyCode === 23) okUp(); });
+  window.tvKey = function (name) { if (name === 'menu') menu(); else if (name === 'okup') okUp(); else if (name === 'play') ok(); };
   window.tvBack = function () {
     var a = document.activeElement;
     if (a && a.tagName === 'INPUT') { a.blur(); return 'handled'; }
@@ -430,7 +447,7 @@
   }
   function go(section, keepRailFocus) {
     S.section = section;
-    railEls.forEach(function (e, i) { e.classList.toggle('sel', NAV[i][0] === section); });
+    railEls.forEach(function (e, i) { e.classList.toggle('sel', !!NAV[i] && NAV[i][0] === section); });
     render();
     if (!keepRailFocus) focusZone(S.contentZone) || focusZone('rail');
   }
@@ -538,7 +555,7 @@
     });
     if (res && (res.deadIds || res.okIds)) markFeeds((res.okIds || []).map(String), (res.deadIds || []).map(String));
     if (res && res.lastChannel && res.lastChannel.id) {
-      var ch = S.sec.live.get(res.lastChannel.id) || findLive(res.lastChannel.id);
+      var ch = entryFor(res.lastChannel.id);
       if (ch) { S.lastPlayed = ch.id; C.Library.upsert(S.lib, { kind: 'live', id: ch.id, name: ch.name, artwork: ch.logo }); }
     }
     saveLib();
@@ -553,12 +570,13 @@
     return out;
   }
   function markFeeds(okIds, deadIds) {
-    var t = Date.now();
+    var t = Date.now(), newlyDead = (deadIds || []).some(function (id) { return !S.feedHealth[id] || S.feedHealth[id].ok; });
     (okIds || []).forEach(function (id) { S.feedHealth[id] = { ok: true, t: t }; });
     (deadIds || []).forEach(function (id) { S.feedHealth[id] = { ok: false, t: t }; });
     var keys = Object.keys(S.feedHealth);
     if (keys.length > 4000) keys.sort(function (a, b) { return S.feedHealth[a].t - S.feedHealth[b].t; }).slice(0, keys.length - 4000).forEach(function (k) { delete S.feedHealth[k]; });
     save('feedHealth', S.feedHealth, 500);
+    if (newlyDead) S.tabsFor = null; // re-sort the guide so the broken copy goes to the back
   }
   /** One entry per channel (best working feed first, other copies as automatic backups). */
   function dedupeLive(list) {
@@ -578,6 +596,11 @@
       var s = findIn('series', r.seriesId) || { id: r.seriesId, name: r.seriesName, cover: r.cover || r.artwork };
       loadSeries(s.id).then(function (d) { var ep = d.episodes.find(function (e) { return e.id === r.id; }) || d.episodes[0]; if (ep) playEpisodes(s, d, ep, true); }, function () { toast('Couldn\'t load this series'); });
     } else if (r.kind === 'live') {
+      var ge = S.guideMap && S.guideMap[r.id];
+      if (ge) { // play it from its folder, so ▲/▼ moves through the same broadcaster and the backups come along
+        var fo = null; S.tabsCache.forEach(function (g) { g.subs.forEach(function (x) { if (!fo && x.channels && x.channels.indexOf(ge) >= 0) fo = x.channels; }); });
+        if (fo) { playLive(fo, fo.indexOf(ge)); return; }
+      }
       var ch = findLive(r.id); if (!ch) { toast('Channel no longer available'); return; }
       var list = S.sec.live.items.length ? S.sec.live.inCategory(ch.categoryId) : [ch];
       var i = list.findIndex(function (c) { return c.id === ch.id; });
@@ -727,21 +750,51 @@
     if (!S.liveCatNames) { S.liveCatNames = {}; ((S.raw.live && S.raw.live.cats) || []).forEach(function (x) { S.liveCatNames[x.id] = x.name; }); }
     return S.liveCatNames[c.categoryId] || '';
   }
+  /** The guide's entry (tidy name, backup copies) for a channel id. */
+  function entryFor(id) { return (S.guideMap && S.guideMap[id]) || S.sec.live.get(+id) || findLive(id); }
+  function entries(list) { var seen = {}; return list.map(function (x) { return entryFor(x.id); }).filter(function (c) { if (!c || seen[c.id] || S.lib.overrides['live:' + c.id] === 'hide') return false; seen[c.id] = 1; return true; }); }
+  function hiddenList() { return S.raw.live ? C.hiddenByUser(S.raw.live.items, S.raw.live.cats, S.lib) : []; }
+  /** Press and hold OK (or ☰ Menu) on a channel: watch, favourite, hide. */
+  function channelMenu(c, watch, changed) {
+    var ids = C.feedIds(c), mine = ids.some(function (id) { return S.lib.overrides['live:' + id] === 'hide'; });
+    var items = [
+      { l: '▶  Watch', run: watch },
+      { l: isFavC(c) ? '♥  Remove from Favourites' : '♡  Add to Favourites', run: function () { toggleFavC(c); changed('fav'); } },
+      { l: mine ? 'Show this channel again' : 'Hide channel', run: function () {
+        C.Library.hideChannel(S.lib, c, !mine); saveLib();
+        toast(mine ? cleanName(c.name) + ' is back in the guide' : cleanName(c.name) + ' hidden. It\'s in the Hidden tab if you want it back.');
+        changed(mine ? 'show' : 'hide');
+      } },
+      { l: 'Cancel', run: function () {} },
+    ];
+    var ov = openOverlay('<div class="sheet-bg"><div class="sheet"><div class="sheet-t">' + (img(c.logo) ? '<div class="logo">' + img(c.logo) + '</div>' : '') + '<b>' + esc(cleanName(c.name)) + '</b></div>' + items.map(function (x) { return '<div class="sheet-b">' + esc(x.l) + '</div>'; }).join('') + '</div></div>');
+    ov.classList.add('clear');
+    listZone('sheet', [].slice.call(ov.querySelectorAll('.sheet-b')), { exits: {}, ok: function (i) { closeOverlay(); ov.classList.remove('clear'); items[i].run(); } });
+    S.backStack.push((function (prev) { return function () { ov.classList.remove('clear'); prev(); }; })(S.backStack.pop()));
+    focusZone('sheet', 0);
+  }
   function guideTabs() {
     var L = S.sec.live;
     if (S.tabsFor !== L) {
-      var groups = C.liveGroups(L, S.settings.filter.languages);
-      S.tabsCache = groups.map(function (g) {
-        var union = function () { var out = [], seen = {}; g.subs.forEach(function (sb) { if (sb.catId) L.inCategory(sb.catId).forEach(function (c) { if (!seen[c.id]) { seen[c.id] = 1; out.push(c); } }); }); return out; };
-        return { id: g.id, title: g.title, subs: [{ id: 'all', title: 'All ' + g.title.toLowerCase(), all: union }].concat(g.subs) };
-      });
-      S.tabsCache.push({ id: 'all', title: 'All', subs: [{ id: 'all', title: 'All channels', all: function () { return L.items; } }].concat(L.categories.map(function (c) { var p = C.splitCategoryName(c.name); return { id: 'c:' + c.id, catId: c.id, title: p.title, code: p.code, count: c.count }; })) });
+      var genre = S.settings.guideLayout !== 'provider';
+      S.guideMap = null;
+      if (genre) { S.tabsCache = C.guideTree(L, S.settings.filter.languages, feedHealth()); S.guideMap = C.guideLookup(S.tabsCache); }
+      else {
+        var groups = C.liveGroups(L, S.settings.filter.languages);
+        S.tabsCache = groups.map(function (g) {
+          var union = function () { var out = [], seen = {}; g.subs.forEach(function (sb) { if (sb.catId) L.inCategory(sb.catId).forEach(function (c) { if (!seen[c.id]) { seen[c.id] = 1; out.push(c); } }); }); return out; };
+          return { id: g.id, title: g.title, subs: [{ id: 'all', title: 'All ' + g.title.toLowerCase(), all: union }].concat(g.subs) };
+        });
+      }
+      S.tabsCache.push({ id: 'all', title: genre ? 'Provider’s groups' : 'All', subs: [{ id: 'all', title: 'All channels', all: function () { return L.items; } }].concat(L.categories.map(function (c) { var p = C.splitCategoryName(c.name); return { id: 'c:' + c.id, catId: c.id, title: p.title, code: p.code, count: c.count }; })) });
       S.tabsFor = L;
     }
     var tabs = [];
-    if (C.Library.favourites(S.lib, 'live').length) tabs.push({ id: 'fav', title: 'Favourites', list: function () { return C.Library.favourites(S.lib, 'live').map(function (f) { return L.get(+f.id) || findLive(f.id); }).filter(Boolean); } });
-    if (C.Library.recent(S.lib, 'live', 1).length) tabs.push({ id: 'recent', title: 'Recent', list: function () { return C.Library.recent(S.lib, 'live', 60).map(function (r) { return L.get(+r.id) || findLive(r.id); }).filter(Boolean); } });
-    return tabs.concat(S.tabsCache);
+    if (C.Library.favourites(S.lib, 'live').length) tabs.push({ id: 'fav', title: 'Favourites', list: function () { return entries(C.Library.favourites(S.lib, 'live')); } });
+    if (C.Library.recent(S.lib, 'live', 1).length) tabs.push({ id: 'recent', title: 'Recent', list: function () { return entries(C.Library.recent(S.lib, 'live', 60)); } });
+    tabs = tabs.concat(S.tabsCache);
+    if (C.Library.hiddenChannels(S.lib).length) tabs.push({ id: 'hidden', title: 'Hidden', list: hiddenList });
+    return tabs;
   }
   function subChannels(sub) {
     if (!sub) return [];
@@ -754,7 +807,7 @@
     var s = screen(main, 'TV Guide');
     if (!S.raw.live) { var b = document.createElement('div'); b.style.flex = '1'; b.style.display = 'flex'; s.appendChild(b); emptyMsg(b, '', S.syncing.live ? 'Loading channels…' : 'No channels yet', ''); S.contentZone = null; return; }
     var tabs = guideTabs();
-    var tabId = S.settings.liveTab && tabs.some(function (t) { return t.id === S.settings.liveTab; }) ? S.settings.liveTab : (tabs[0].id === 'fav' ? 'fav' : 'sports');
+    var tabId = S.settings.liveTab && tabs.some(function (t) { return t.id === S.settings.liveTab; }) ? S.settings.liveTab : (S.settings.guideLayout === 'provider' ? 'sports' : 'ent');
     if (!tabs.some(function (t) { return t.id === tabId; })) tabId = tabs[0].id;
     var tab = tabs.find(function (t) { return t.id === tabId; });
     var subId = S.settings.liveSub;
@@ -810,9 +863,9 @@
       showChannels(subChannels(curSub));
     }
     function showChannels(list) {
-      chans = tab.id === 'fav' || tab.id === 'recent' ? list : dedupeLive(list);
+      chans = tab.list || (curSub && curSub.folder) ? list : dedupeLive(list);
       delete Z.chans; delete Z.progs; progEl.innerHTML = '';
-      if (!chans.length) { emptyMsg(chEl, '', tab.id === 'fav' ? 'No favourites yet' : 'No channels here', tab.id === 'fav' ? 'Press ☰ Menu on a channel to add it.' : ''); return; }
+      if (!chans.length) { emptyMsg(chEl, '', tab.id === 'fav' ? 'No favourites yet' : 'No channels here', tab.id === 'fav' ? 'Press and hold OK on a channel to add it.' : ''); return; }
       var px = remPx() / 10;
       var playing = S.lastPlayed;
       vzone('chans', chEl, {
@@ -820,12 +873,25 @@
         render: function (c) {
           var now = nowOn(c);
           return '<div class="gch' + (playing === c.id ? ' playing' : '') + '"><div class="logo">' + (img(c.logo) || esc(initials(c.name))) + '</div><div class="tx">' +
-            '<div class="nm">' + (c.number != null ? '<span class="no">' + c.number + '</span>' : '') + esc(cleanName(c.name)) + (isFav('live', c.id) ? ' <span class="fav">♥</span>' : '') + '</div>' +
+            '<div class="nm">' + (c.number != null ? '<span class="no">' + c.number + '</span>' : '') + esc(cleanName(c.name)) + (isFavC(c) ? ' <span class="fav">♥</span>' : '') + '</div>' +
             '<div class="now">' + (c.feeds > 1 ? '<span class="feeds">' + c.feeds + ' feeds</span>' : '') + (now ? esc(hhmm(now.start) + '  ' + now.title) : esc(liveCatName(c) ? C.splitCategoryName(liveCatName(c)).title : '')) + '</div></div></div>';
         },
         exits: { left: 'rail', up: function () { return Z.subs ? 'subs' : 'tabs'; }, right: function () { return Z.progs ? 'progs' : null; } },
         ok: function (i) { playLive(chans, i); },
-        menu: function (i) { var c = chans[i]; toggleFav('live', c.id, c.name, c.logo); Z.chans.refreshItem(i); S.tabsFor = null; },
+        menu: function (i) {
+          var c = chans[i];
+          channelMenu(c, function () { playLive(chans, i); }, function (what) {
+            if (what === 'hide') { // take it out of what's built already, so the list updates at once
+              var ids = C.feedIds(c), gone = {}, L = S.sec.live; ids.forEach(function (id) { gone[id] = 1; });
+              var keep = function (x) { return !gone[x.id]; };
+              L.keys = L.keys.filter(function (_, n) { return keep(L.items[n]); }); L.items = L.items.filter(keep);
+              L.byCategory.forEach(function (v, k) { if (v.some(function (x) { return gone[x.id]; })) L.byCategory.set(k, v.filter(keep)); });
+              ids.forEach(function (id) { L.byId.delete(id); L.hiddenIds.add(id); });
+              if (S.settings.guideLayout !== 'provider') { S.tabsCache = C.guideDrop(S.tabsCache, ids); S.guideMap = C.guideLookup(S.tabsCache); }
+            } else if (what === 'show') build('live');
+            render(); if (!focusZone('chans', i)) focusZone(S.contentZone);
+          });
+        },
         onFocus: function (i) {
           clearTimeout(schedTimer);
           schedTimer = setTimeout(function () { loadSchedules(chans, i); }, 120);
@@ -1059,7 +1125,7 @@
       // Your own lists keep their order unless you pick a sort; everything else uses the chosen sort.
       items = sel === '_watch' ? base : sortFilter(base, sel === '_rel' && so === 'added' ? 'year' : so, mr);
       if (Z.vbar) paintBar();
-      if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press ☰ (Menu) on a title to add it to Favourites.' : mr ? 'Nothing rated ' + mr + '+ here. Change the rating filter above.' : ''); return; }
+      if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press and hold OK on a title to add it to Favourites.' : mr ? 'Nothing rated ' + mr + '+ here. Change the rating filter above.' : ''); return; }
       vzone('grid', gridEl, {
         items: items, cols: { compact: 5, binoculars: 3 }[S.settings.size] || 4, gap: 18 * px, ratio: 1.5,
         render: function (it) {
@@ -1321,10 +1387,10 @@
 
   // ───────────── Favourites ─────────────
   function renderFavourites(main) {
-    var s = screen(main, 'Favourites', 'Press ☰ (Menu) on any channel, film or series to add or remove it.');
+    var s = screen(main, 'Favourites', 'Press and hold OK (or ☰ Menu) on any channel, film or series to add or remove it.');
     var box = document.createElement('div'); box.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column'; s.appendChild(box);
     var ch = C.Library.favourites(S.lib, 'live'), mv = C.Library.favourites(S.lib, 'movie'), se = C.Library.favourites(S.lib, 'series');
-    if (!ch.length && !mv.length && !se.length) { emptyMsg(box, 'heart', 'No favourites yet', 'Press ☰ (Menu) on a channel, film or series.'); S.contentZone = null; return; }
+    if (!ch.length && !mv.length && !se.length) { emptyMsg(box, 'heart', 'No favourites yet', 'Press and hold OK on a channel, film or series.'); S.contentZone = null; return; }
     var rm = function (kind) { return function (f) { toggleFav(kind, f.id, f.name, f.artwork); render(); focusZone('favs'); }; };
     rowsZone('favs', box, [
       { title: 'Channels', items: ch, render: chanCard, ok: function (f) { resumeRecord({ kind: 'live', id: f.id }); }, menu: rm('live') },
@@ -1350,6 +1416,7 @@
       { l: 'Server addresses', d: nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.', v: nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add', act: openServers },
       { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
       { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick can download from your provider (about 10 seconds)', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
+      { l: 'TV guide layout', d: 'By category: Entertainment, News, Sport… then BBC, ITV, Sky. Or your provider’s own groups.', v: S.settings.guideLayout === 'provider' ? 'Provider’s groups' : 'By category', act: function () { S.settings.guideLayout = S.settings.guideLayout === 'provider' ? 'genre' : 'provider'; S.settings.liveTab = S.settings.liveSub = null; S.tabsFor = null; saveSettings(); } },
       { l: 'Screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(S.settings.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); S.settings.size = ids[(ids.indexOf(sizeOf(S.settings.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
       { l: 'Appearance', d: 'Dark, light or greyscale', v: { dark: 'Dark', light: 'Light', grey: 'Greyscale' }[S.settings.theme || 'dark'], act: function () { var order = ['dark', 'light', 'grey']; S.settings.theme = order[(order.indexOf(S.settings.theme || 'dark') + 1) % 3]; saveSettings(); applyTheme(); } },
       { l: 'Refresh library now', d: S.raw.live ? 'Last updated ' + ago(S.raw.live.cachedAt) : '', v: S.refreshing ? 'Updating…' : '', act: function () { refreshAll(true); } },

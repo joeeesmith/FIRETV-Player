@@ -545,3 +545,22 @@ body.mobile:not([data-sec="home"]):not([data-sec="live"]) .gref { display: none;
   .mobile .modal { max-width: 560px !important; margin-bottom: 24px; border-radius: 22px !important; }
 }
 .mobile .s-card .row { flex-wrap: wrap; }
+
+/* Press-and-hold menu, channel info button */
+.ctx-h { padding: 6px 12px 8px; font-weight: 700; color: var(--text-2); font-size: .92em; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch .chinfo { flex: none; width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--text-2); opacity: 0; }
+.ch:hover .chinfo, .ch.sel .chinfo { opacity: .85; }
+.ch .chinfo:hover { background: rgba(var(--ink), .12); opacity: 1; }
+.cat.grp .code { opacity: .75; }
+.mobile .ch .chinfo { opacity: .8; width: 40px; height: 44px; }
+.mobile .ctx-bg { inset: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: rgba(0,0,0,.55); }
+.mobile .ctx-sheet { left: 0 !important; right: 0; bottom: 0; top: auto !important; border-radius: 22px 22px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); animation: ctxup .18s ease-out; }
+.mobile .ctx-sheet button { padding: 15px 14px; font-size: 1.08em; border-radius: 12px; }
+.mobile .ctx-sheet button:hover { background: transparent; color: inherit; }
+.mobile .ctx-sheet button:active { background: var(--accent); color: #fff; }
+.mobile .ctx-sheet .ctx-h { font-size: 1.05em; max-width: none; color: inherit; }
+@keyframes ctxup { from { transform: translateY(40%); opacity: .4; } }
+.mobile .ch, .mobile .cat, .mobile .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.mobile .ch img, .mobile .card img { -webkit-user-drag: none; }
+.mobile .catcol > .drag { padding-top: calc(var(--top) + 38px) !important; }
+.mobile .catcol .list .cat.sub { padding-left: 42px; }

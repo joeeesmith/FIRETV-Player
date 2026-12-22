@@ -335,6 +335,8 @@ final class PlayerViewController: UIViewController {
     @objc private func sliderEnded() { scrubbing = false; let d = engine?.duration ?? 0; engine?.seek(Double(slider.value) * d); scheduleHide() }
     @objc private func pinched(_ g: UIPinchGestureRecognizer) { if g.state == .ended && ((g.scale > 1.1 && !fill) || (g.scale < 0.9 && fill)) { doFill() } }
     @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+        // Buttons hidden: a double tap always brings them back first. Buttons showing: it skips 10 s (not on live TV).
+        if controls.alpha < 0.5 { showControls(); return }
         guard !payload.live, let e = engine else { return }
         e.seek(e.time + (g.location(in: view).x < view.bounds.midX ? -10 : 10)); showControls()
     }
@@ -365,8 +367,11 @@ final class PlayerViewController: UIViewController {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         let dbl = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:))); dbl.numberOfTapsRequired = 2
         tap.require(toFail: dbl)
-        controls.addGestureRecognizer(tap); controls.addGestureRecognizer(dbl)
-        controls.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
+        // On the screen itself, not on `controls`: iOS ignores touches on a view that has faded out, so taps there
+        // could never bring the buttons back. The video view passes its touches through for the same reason.
+        videoHost.isUserInteractionEnabled = false
+        view.addGestureRecognizer(tap); view.addGestureRecognizer(dbl)
+        view.addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
 
         icon(closeBtn, "xmark"); round(closeBtn, 40, Theme.glass); closeBtn.addTarget(self, action: #selector(doClose), for: .touchUpInside)
         icon(pipBtn, "pip.enter"); round(pipBtn, 40, Theme.glass); pipBtn.addTarget(self, action: #selector(doPip), for: .touchUpInside)

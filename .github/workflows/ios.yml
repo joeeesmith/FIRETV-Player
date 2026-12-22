@@ -62,7 +62,7 @@ jobs:
             xcrun simctl install "$DEV" $APP
             xcrun simctl launch "$DEV" $ID; sleep 12
             xcrun simctl io "$DEV" screenshot ../ci-shots/$N-0-signin.png
-            for S in home live live-detail movies movie series who live-play movie-play; do
+            for S in home live live-hold live-detail movies movie series who live-play movie-play; do
               xcrun simctl terminate "$DEV" $ID || true
               xcrun simctl launch "$DEV" $ID -shot $S
               case $S in *play) sleep 32;; *) sleep 16;; esac
