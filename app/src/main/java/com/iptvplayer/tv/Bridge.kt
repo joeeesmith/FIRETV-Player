@@ -204,6 +204,16 @@ class Bridge(private val act: MainActivity) {
 
     @JavascriptInterface fun toast(msg: String) = act.runOnUiThread { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show() }
 
+    // ───────── App updates ─────────
+
+    @JavascriptInterface fun checkUpdate(cb: String) {
+        io.execute { act.callJs(cb, (try { Updater.check(act) } catch (e: Throwable) { JSONObject().put("error", e.message ?: "No connection") }).toString()) }
+    }
+
+    @JavascriptInterface fun installUpdate(cb: String) {
+        io.execute { act.callJs(cb, (try { Updater.install(act) } catch (e: Throwable) { JSONObject().put("error", e.message ?: "No connection") }).toString()) }
+    }
+
     @JavascriptInterface fun exit() = act.runOnUiThread { act.finish() }
 
     // ───────── Request interception ─────────

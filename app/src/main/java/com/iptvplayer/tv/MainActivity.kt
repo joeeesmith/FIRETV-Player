@@ -141,7 +141,24 @@ class MainActivity : Activity() {
     }
 
     // While the player is up, freeze the menu's JavaScript timers and rendering so the Firestick's CPU goes to video.
-    override fun onResume() { super.onResume(); web.onResume(); web.resumeTimers() }
+    override fun onResume() {
+        super.onResume(); web.onResume(); web.resumeTimers()
+        // Back from the "Install unknown apps" setting: carry on with the update if it's now allowed.
+        val apk = waitingApk
+        if (apk != null && Updater.allowed(this)) { waitingApk = null; openInstaller(apk) }
+    }
+
+    private var waitingApk: java.io.File? = null
+    fun installApk(apk: java.io.File) {
+        if (Updater.allowed(this)) { openInstaller(apk); return }
+        waitingApk = apk
+        if (Updater.askPermission(this)) android.widget.Toast.makeText(this, "Turn this app ON, then press Back", android.widget.Toast.LENGTH_LONG).show()
+        else { waitingApk = null; openInstaller(apk) } // Fire TV's installer explains what to switch on
+    }
+    private fun openInstaller(apk: java.io.File) {
+        try { Updater.open(this, apk) } catch (e: Exception) { callPage("tvUpdateFailed", "{}") }
+    }
+
     override fun onPause() { web.onPause(); web.pauseTimers(); super.onPause() }
     override fun onDestroy() { web.destroy(); super.onDestroy() }
 }

@@ -773,6 +773,42 @@
     S.backStack.push((function (prev) { return function () { ov.classList.remove('clear'); prev(); }; })(S.backStack.pop()));
     focusZone('sheet', 0);
   }
+  // ───────────── App updates ─────────────
+  function checkUpdate(loud) {
+    if (!A || !A.checkUpdate) { if (loud) toast('Needs the Fire TV app'); return; }
+    if (S.upd && S.upd.busy) return;
+    S.upd = Object.assign({}, S.upd, { busy: 'Checking…' }); updRow();
+    nativeCall('checkUpdate').then(function (r) {
+      S.upd = Object.assign({ at: Date.now() }, r); updRow();
+      if (r.available) { if (loud || updQuiet(r.latest)) offerUpdate(); }
+      else if (loud) toast(r.error ? 'Couldn\'t check for updates. Is the Firestick online?' : 'You have the latest version');
+    });
+  }
+  /** At start-up: only offer when nothing else is open, and not again for a day after "Later". */
+  function updQuiet(v) {
+    var later = loadJSON('updLater', {}) || {};
+    return !S.inDetail && !S.loginOpen && !S.whoOpen && !S.serversOpen && !S.syncOpen && !(later.v === v && Date.now() - later.t < 86400e3);
+  }
+  function updRow() { if (S.section === 'settings' && cur === 'settings' && !S.inDetail) { var i = Z.settings.index; render(); focusZone('settings', i); } }
+  function offerUpdate() {
+    var items = ['Update now', 'Later'];
+    var ov = openOverlay('<div class="sheet-bg"><div class="sheet"><div class="sheet-t"><b>New version ready</b></div><div class="sheet-p">Version ' + esc(S.upd.latest) + ' takes about a minute. When Fire TV asks, choose <b>Install</b> or <b>Update</b>, then open the app again.</div>' + items.map(function (x) { return '<div class="sheet-b">' + x + '</div>'; }).join('') + '</div></div>');
+    ov.classList.add('clear');
+    S.backStack.push((function (prev) { return function () { ov.classList.remove('clear'); prev(); }; })(S.backStack.pop()));
+    var p = $('.sheet-p', ov), going = false;
+    listZone('sheet', [].slice.call(ov.querySelectorAll('.sheet-b')), { exits: {}, ok: function (i) {
+      if (going) return;
+      if (i === 1) { save('updLater', { v: S.upd.latest, t: Date.now() }); closeOverlay(); return; }
+      going = true; p.textContent = 'Downloading…';
+      var done = function (msg) { going = false; if (ov.contains(p)) p.textContent = msg; };
+      window.tvUpdateProgress = function (x) { if (going) p.textContent = 'Downloading… ' + x.pct + '%'; };
+      window.tvUpdateFailed = function () { done('Fire TV wouldn\'t open its install screen. Use Downloader with code 5056820 this time.'); };
+      nativeCall('installUpdate').then(function (r) {
+        done(r.error ? 'That didn\'t work: ' + r.error : r.installing ? 'Follow the Fire TV screen. If it says installing isn\'t allowed, turn this app on under Install unknown apps, then choose Update now again.' : 'You already have the latest version.');
+      });
+    } });
+    focusZone('sheet', 0);
+  }
   function guideTabs() {
     var L = S.sec.live;
     if (S.tabsFor !== L) {
@@ -1428,6 +1464,7 @@
       { l: 'Update TV guide', d: 'Used by Match Finder (refreshes itself every 6 hours)', v: '', act: function () { toast('Updating TV guide…'); fetch('/guide/refresh').then(function (r) { return r.json(); }).then(function (j) { toast(j.error ? (j.error.message || 'Failed') : 'TV guide updated'); S.teamMatches = null; }); } },
       { l: 'Clear history', d: S.lib.history.length + ' items', v: '', act: function () { S.lib.removed = S.lib.removed || {}; S.lib.history.forEach(function (r) { S.lib.removed['h|' + r.kind + '|' + r.id] = Date.now(); }); S.lib.history = []; S.lib.lastEpisodeBySeries = {}; saveLib(); toast('History cleared'); } },
       { l: 'Reset hidden/shown corrections', d: Object.keys(S.lib.overrides).length + ' corrections', v: '', act: function () { S.lib.overrides = {}; saveLib(); rebuildAll(); toast('Reset'); } },
+      { l: 'Check for updates', d: S.upd && S.upd.available ? 'Version ' + S.upd.latest + ' is ready to install' : 'You have version ' + (A ? A.version() : '') + '. New versions install from here, no Downloader needed.', v: S.upd && S.upd.busy ? S.upd.busy : S.upd && S.upd.available ? 'Update' : 'Check', act: function () { if (S.upd && S.upd.available) setTimeout(offerUpdate, 0); else setTimeout(function () { checkUpdate(true); }, 0); } },
       { l: 'Sign out', d: 'Removes your login from this device', v: '', act: signOut },
       { l: 'About', d: 'IPTV Player ' + (A ? A.version() : '') + ' — media player only; no content is included.', v: '' },
     ];
@@ -1795,6 +1832,7 @@
       renderRail();
       if (S.section === 'home' && !S.inDetail && cur === 'home') { var i = Z.home.index; render(); focusZone('home', i); }
       if (A && A.warmGuide) A.warmGuide();
+      if (!S.updTimer) { setTimeout(checkUpdate, 6000); S.updTimer = setInterval(checkUpdate, 6 * 3600e3); }
       scheduleSync(1500);
       if (['live', 'movie', 'series'].some(stale)) setTimeout(function () { refreshAll(false); }, 4000);
       if (A) nativeCall('account').then(function (r) { if (r.account) { S.account = r.account; save('account', r.account, 0); } });
