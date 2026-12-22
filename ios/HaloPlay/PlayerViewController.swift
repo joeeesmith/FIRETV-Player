@@ -152,6 +152,7 @@ final class PlayerViewController: UIViewController {
         let vlc = forceVLC ?? wantsVLC(url)
         if engine == nil || vlc != usingVLC {
             engine?.stop(); engine?.view.removeFromSuperview()
+            AudioPref.lang = payload.audioLang.map { $0.isEmpty ? nil : $0 } ?? "en"
             let e: PlayerEngine = vlc ? VLCEngine(buffer: payload.buffer ?? "balanced") : AVEngine(buffer: payload.buffer ?? "balanced")
             e.view.frame = videoHost.bounds
             e.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

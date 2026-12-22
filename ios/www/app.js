@@ -1049,7 +1049,10 @@
   function liveTitle() {
     const st = S.live;
     if (String(st.cat).startsWith('b:')) return (brandSub(st.cat) || {}).title || 'Channels';
-    if (String(st.cat).startsWith('g:')) return (folder(st.cat) || {}).title || 'Channels';
+    if (String(st.cat).startsWith('g:')) {
+      const f = folder(st.cat), g = f && guideFor(L()).find((x) => x.subs.includes(f));
+      return !f ? 'Channels' : /^(epl|champ|l1|l2)$/.test(g.id) ? `${g.title}: ${f.title}` : f.title;
+    }
     return { _hidden: 'Hidden channels', _all: 'All channels', _fav: 'Favourite channels', _recent: 'Recently watched' }[st.cat] || (L().categories.find((c) => c.id === st.cat) || {}).name || 'Channels';
   }
   function renderLive(main) {
@@ -2137,7 +2140,7 @@
       await add({ id: String(session.kind === 'movie' ? session.movie.id : session.channel.id), title: session.title, subtitle: session.subtitle || '', url: session.url, fallback: session.fallback || null, startAt: session.startAt || 0 });
       if (session.kind === 'live') for (const a of session.alts || []) { const u = await N.urls({ type: 'live', id: a.id }); if (u) alts.push({ id: String(a.id), url: u.primary, fallback: u.fallback }); }
     }
-    const res = await N.nativePlay({ kind: session.kind, live: !!session.live, artwork: session.artwork || null, items, alts, autoplayNext: S.settings.autoplayNext !== false, buffer: S.settings.buffer || 'balanced' });
+    const res = await N.nativePlay({ kind: session.kind, live: !!session.live, artwork: session.artwork || null, items, alts, autoplayNext: S.settings.autoplayNext !== false, buffer: S.settings.buffer || 'balanced', audioLang: S.settings.audioLang == null ? 'en' : S.settings.audioLang });
     for (const p of (res && res.progress) || []) {
       if (!(p.duration > 0) || session.kind === 'live' || session.kind === 'catchup') continue;
       if (session.kind === 'movie') { const prev = C.Library.record(S.lib, 'movie', p.id) || {}; C.Library.upsert(S.lib, Object.assign({}, prev, { kind: 'movie', id: p.id, name: session.movie.name, artwork: session.movie.poster, position: p.position, duration: p.duration })); }

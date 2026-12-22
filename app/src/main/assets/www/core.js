@@ -564,7 +564,15 @@
     };
   }
 
+  /** 0 = labelled English, 1 = no language label, 2 = labelled something else ("AR-SUBS - …"). */
+  function langRank(name) { return /^\s*(4k-|8k-)?(en|eng|uk|us)\s*(-|\||:)/i.test(name) ? 0 : 1; }
   function searchSection(section, query, limit) {
+    var r = searchSection0(section, query, limit);
+    if (section.kind === 'live') return r;
+    // Films and series often come in many copies: put the ones labelled English first.
+    return r.map(function (x, i) { return [langRank(x.name), i, x]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (x) { return x[2]; });
+  }
+  function searchSection0(section, query, limit) {
     const terms = fold(query).split(/\s+/).filter(Boolean);
     if (!terms.length) return [];
     const joined = terms.join(' ');
@@ -1108,6 +1116,16 @@
   var GUIDE_FOREIGN = /^\W*(german|deutsch|france|french|spain|spanish|ital|portug|netherland|dutch|belg|poland|polish|roman|greek|greece|turk|arab|alban|canad|austral|usa?\b|swed|norw|denmark|danish|finland|brazil|latin|india|pakistan|africa|swiss|austria|hungar|czech|serb|croat|bulgar|russia|ukrain|israel)/;
   var GUIDE_BOXSETS = /24\/7|\bseries\b|netflix|iplayer|itv ?x|apple tv|prime|sky store|reality show|sky mix|disney\+|paramount\+/;
   var GUIDE_REGION = /^(bbc 1|bbc 2|itv 1|itv|channel 4|channel 5) (?=.*\b(london|scot|scotland|wales|ni|northern|north|south|east|west|yorks|yorkshire|yk|midlands|cambridge|oxford|channel|anglia|granada|border|central|meridian|tyne|westcountry)\b)/;
+  // The four English leagues get headers of their own, ahead of everything else: matches, clubs, TV channels, replays.
+  // [id, title, code, provider group name, replay prefix, TV channels that show it]
+  var LEAGUES = [
+    ['epl', 'Premier League', 'PL', /\bepl\b|\bpremier league\b/, 'pl', ['Sky Sports Main Event', 'Sky Sports Premier League', 'Sky Sports Football', 'TNT Sports 1']],
+    ['champ', 'Championship', 'CH', /\bchampionship\b|\bchamp ppv\b/, 'efl-ch', ['Sky Sports Main Event', 'Sky Sports Football', 'Sky Sports+']],
+    ['l1', 'League One', 'L1', /\bleague (one|1)\b/, 'efl-l1', ['Sky Sports Main Event', 'Sky Sports Football', 'Sky Sports+']],
+    ['l2', 'League Two', 'L2', /\bleague (two|2)\b/, 'efl-l2', ['Sky Sports Main Event', 'Sky Sports Football', 'Sky Sports+']],
+  ];
+  var LEAGUE_FOLDERS = [['games', 'Matches'], ['clubs', 'Clubs'], ['tv', 'TV channels'], ['events', 'Sky Sports+ matches'], ['replay', 'Replays & highlights'], ['more', 'More']];
+  var NOT_LEAGUE = /national|scot|spfl|nifl|darts|pdc|snooker|rugby|super league|women|wsl|f1|formula|boxing|golf/;
   var guideIndex = null;
   var GUIDE_KEEP = new Set(['direct', 'new', 'multi', 'audio']); // quality tags elsewhere, but real words in some channel names
   var guideNoise = function (w) { return QUALITY_WORDS.has(w) && !GUIDE_KEEP.has(w); };
@@ -1149,7 +1167,7 @@
     });
     return { exact: exact, extra: extra };
   }
-  var GUIDE_CAPS = /\b(Uk|Us|Tv|Bbc|Itv|Stv|Utv|Bt|Tnt|Espn|Mtv|Nba|Nfl|Nhl|Mlb|Ufc|Wwe|Epl|Mutv|Lfc|Dazn|F1|Qvc|Tjc|Tcm|Cbs|Amc|Pbs|Hgtv|Dw|Trt|Rt|Nbc|Cnn|Cnbc|Gb|Id|Tlc|Rte|Ppv|Bfbs|Rmtv|Cmt|Vh1|S4c|Gbc|Jml|Ni|Atn|Tvc|Citv|Cbbc|Dmax)\b/g;
+  var GUIDE_CAPS = /\b(Uk|Us|Tv|Bbc|Itv|Stv|Utv|Bt|Tnt|Espn|Mtv|Nba|Nfl|Nhl|Mlb|Ufc|Wwe|Epl|Mutv|Lfc|Dazn|F1|Qvc|Tjc|Tcm|Cbs|Amc|Pbs|Hgtv|Dw|Trt|Rt|Nbc|Cnn|Cnbc|Gb|Id|Tlc|Rte|Ppv|Bfbs|Rmtv|Cmt|Vh1|S4c|Gbc|Jml|Ni|Atn|Tvc|Citv|Cbbc|Dmax|Afc|Fc|Mk|Epl|Pl|Efl)\b/g;
   function prettyChannel(t) {
     t = t.replace(/\s*[-:]\s*$/, '').trim();
     if (t !== t.toUpperCase()) return t;
@@ -1167,24 +1185,44 @@
     var catInfo = {}, folders = {};
     section.categories.forEach(function (c) {
       var f = sportFold(c.name), m = /^\s*([a-z0-9]{2,4})\s*\|/.exec(f), code = m ? m[1] : '';
-      catInfo[c.id] = { home: code ? GUIDE_HOME.test(code) : !GUIDE_FOREIGN.test(f), uk: /^(uk|gb|ie|en)$/.test(code), group: classifyLiveCategory(c.name), box: GUIDE_BOXSETS.test(f), ppv: /\bppv\b/.test(f) };
+      catInfo[c.id] = { home: code ? GUIDE_HOME.test(code) : !GUIDE_FOREIGN.test(f), uk: /^(uk|gb|ie|en)$/.test(code), group: classifyLiveCategory(c.name), box: GUIDE_BOXSETS.test(f), ppv: /\bppv\b/.test(f), league: /^(uk|gb|en)$/.test(code) && !NOT_LEAGUE.test(f) ? LEAGUES.filter(function (l) { return l[3].test(f); })[0] || null : null };
     });
     function put(fid, key, title, number, order, it, score, plus) {
       var fo = folders[fid] || (folders[fid] = {}), k = key + (plus ? '+1' : '');
       var e = fo[k] || (fo[k] = { title: key.charAt(0) === 'x' ? (guideTitle(title, plus) || title) + (plus ? ' +1' : '') : title + (plus ? ' +1' : ''), number: plus ? null : number, order: order + (plus ? 0.5 : 0), feeds: [] });
       e.feeds.push({ it: it, rank: healthRank(health[it.id]) + score + e.feeds.length / 1e6 });
     }
-    var none = { home: true, uk: false, group: 'ent', box: false, ppv: false };
+    /** "EPL 01: 14:00 Sunderland vs Crystal Palace" → a match; "CHAMP: SOUTHAMPTON" → a club; "EPL 06:" → an empty slot. */
+    function putLeague(l, it, score) {
+      var t = String(it.name).normalize('NFKC').replace(/^\s*(uk|gb|vip)\s*[:|]+\s*/i, '').replace(/^\s*(epl|pl|champ(ionship)?|l1|l2|efl|league (one|two|1|2)|premier league(?!\s*\+))\b\s*/i, '');
+      var slot = /^\s*(\d{1,3})?\s*[:|\-]?\s*/.exec(t), rest = t.slice(slot[0].length).trim(), base = 'g:' + l[0] + ':';
+      if (/(^|\s)v(s|\.|s\.)?\s/i.test(rest)) { var m = guideTitle(rest); put(base + 'games', squash(fold(m)), rest.replace(/\s+/g, ' '), null, 1000, it, score); return; }
+      if (slot[1] && !rest) { put(base + 'games', 'slot' + +slot[1], 'Match ' + +slot[1] + ' (no game listed yet)', null, 3000, it, score); return; }
+      var nice = guideTitle(slot[1] ? t : rest) || it.name;
+      if (!/\d|bein|event|ppv|\+/i.test(nice) && !slot[1]) put(base + 'clubs', 'c' + squash(fold(nice)), nice, null, 1000, it, score);
+      else put(base + 'more', 'x' + squash(guideName(it.name).key), it.name, null, 1000, it, score);
+    }
+    var none = { home: true, league: null, uk: false, group: 'ent', box: false, ppv: false };
     section.items.forEach(function (it, n) {
       var ci = catInfo[it.categoryId] || none;
       if (!ci.home || /^\s*[#=*-]{2,}/.test(it.name)) return; // other countries, and "#### SPORT ####" divider rows
       var g = guideName(it.name, section.keys && section.keys[n]);
-      if (!g.key || (g.code && !GUIDE_HOME.test(g.code))) return;
+      if (!g.key || (g.code && !GUIDE_HOME.test(g.code) && (!ci.uk || COUNTRY_RE.test(g.code)))) return;
       var score = channelIdentity(it.name, '').score, sq = squash(g.key);
       var slots = guideIndex.exact[sq] || (/^(bbc1|itv|channel4)london$/.test(sq) ? guideIndex.exact[sq.replace('london', '')] : null);
-      if (slots) { slots.forEach(function (s) { put(s.folder, squash(s.title.toLowerCase()), s.title, s.number, s.order, it, score, g.plus); }); return; }
-      var name = it.name, k = 'x' + sq;
-      if (ci.ppv || /\b(ppv|events? \d)/.test(g.key)) { put('g:sports:ppv', k, name, null, 1000, it, score, g.plus); return; }
+      if (ci.league) { putLeague(ci.league, it, score); return; }
+      if (slots) {
+        slots.forEach(function (s) {
+          put(s.folder, squash(s.title.toLowerCase()), s.title, s.number, s.order, it, score, g.plus);
+          if (s.cat === 'sports') LEAGUES.forEach(function (l) { var o = l[5].indexOf(s.title); if (o >= 0) put('g:' + l[0] + ':tv', squash(s.title.toLowerCase()), s.title, s.number, o, it, score, g.plus); });
+        });
+        return;
+      }
+      var name = it.name, k = 'x' + sq, rm = /^(pl|efl (ch|l1|l2)) (replay|highlights)\b/.exec(g.key);
+      if (rm) { LEAGUES.forEach(function (l) { if (l[4].replace('-', ' ') === rm[1]) put('g:' + l[0] + ':replay', k, name.replace(/\b(PL|EFL-(CH|L1|L2))\s+/i, ''), null, 1000, it, score, g.plus); }); return; }
+      if (sq === 'skysports+' || sq === 'skysports') LEAGUES.forEach(function (l) { if (l[5].indexOf('Sky Sports+') >= 0) put('g:' + l[0] + ':tv', 'skysportsplus', 'Sky Sports+', null, 9, it, score, g.plus); });
+      if (/^sky sports\+? events? \d/.test(g.key)) LEAGUES.forEach(function (l) { if (l[0] !== 'epl') put('g:' + l[0] + ':events', k, name, null, 1000, it, score, g.plus); });
+      if (ci.ppv || /\b(ppv|events? \d)/.test(g.key)) { put('g:sports:ppv', k, name, null, /no event/.test(g.key) ? 2500 : 1000, it, score, g.plus); return; }
       if (GUIDE_REGION.test(g.key)) { put(/^bbc/.test(g.key) ? 'g:ent:bbc' : /^itv/.test(g.key) ? 'g:ent:itv' : /^channel 4/.test(g.key) ? 'g:ent:c4' : 'g:ent:c5', k, name, null, 2000, it, score, g.plus); return; }
       if (ci.box) { if (ci.uk) put('g:ent:box', k, name, null, 1000, it, score, g.plus); return; }
       for (var i = 0; i < guideIndex.extra.length; i++) if (guideIndex.extra[i].re.test(g.key)) { put(guideIndex.extra[i].folder, k, name, null, 1000, it, score, g.plus); return; }
@@ -1209,6 +1247,10 @@
       return { id: fid, title: title, count: ch.length, channels: ch, folder: true };
     }
     var out = [];
+    LEAGUES.forEach(function (l) {
+      var own = LEAGUE_FOLDERS.some(function (x) { return x[0] !== 'tv' && x[0] !== 'events' && folders['g:' + l[0] + ':' + x[0]]; });
+      if (own) out.push({ id: l[0], title: l[1], code: l[2], subs: LEAGUE_FOLDERS.map(function (x) { return make('g:' + l[0] + ':' + x[0], x[1]); }).filter(Boolean) });
+    });
     GUIDE.forEach(function (cat, ci) {
       var subs = cat[2].map(function (fo) { return make('g:' + cat[0] + ':' + fo[0], fo[1]); });
       if (cat[0] === 'sports') {

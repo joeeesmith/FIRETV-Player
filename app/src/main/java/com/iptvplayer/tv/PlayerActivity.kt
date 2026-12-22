@@ -161,6 +161,8 @@ class PlayerActivity : Activity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .setLoadControl(load)
             .build()
+        // Films and series often carry several languages, and the first one isn't always English: ask for English by name.
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredAudioLanguages("en").build()
         view.player = player
         player.addListener(listener)
         playCurrent(p.optDouble("startAt", 0.0))

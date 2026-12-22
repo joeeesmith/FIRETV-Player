@@ -5,7 +5,7 @@ import MobileVLCKit
 
 struct PlayItem: Codable { let id: String; let title: String; let subtitle: String?; let url: String; let fallback: String?; let startAt: Double? }
 struct AltFeed: Codable { let id: String; let url: String; let fallback: String? }
-struct PlayPayload: Codable { let kind: String; let live: Bool; let artwork: String?; let items: [PlayItem]; let alts: [AltFeed]?; let autoplayNext: Bool?; let buffer: String? }
+struct PlayPayload: Codable { let kind: String; let live: Bool; let artwork: String?; let items: [PlayItem]; let alts: [AltFeed]?; let autoplayNext: Bool?; let buffer: String?; let audioLang: String? }
 
 enum EngineState: Equatable { case loading, playing, paused, ended, failed(String) }
 
@@ -52,6 +52,10 @@ final class AVEngine: NSObject, PlayerEngine {
         host.playerLayer.player = player
         host.playerLayer.videoGravity = .resizeAspect
         player.allowsExternalPlayback = true
+        // Films and series often carry several languages, and the first one isn't always English.
+        if let l = AudioPref.lang {
+            player.setMediaSelectionCriteria(AVPlayerMediaSelectionCriteria(preferredLanguages: [l], preferredMediaCharacteristics: nil), forMediaCharacteristic: .audible)
+        }
         // With AirPlay or Screen Mirroring on, send the video itself to the TV (full screen, full quality).
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
         player.automaticallyWaitsToMinimizeStalling = true
@@ -130,6 +134,12 @@ final class AVEngine: NSObject, PlayerEngine {
     }
 }
 
+/// Preferred audio language from Settings ("en" unless changed; nil = whatever the file starts with).
+enum AudioPref {
+    static var lang: String? = "en"
+    static var name: String { lang.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0) } ?? "" }
+}
+
 final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
     private let mp = VLCMediaPlayer()
     private let host = UIView()
@@ -137,6 +147,7 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
     var onState: ((EngineState) -> Void)?
     var pip: AVPictureInPictureController? { nil }
     private let caching: Int
+    private var langChecked = false
 
     init(buffer: String) {
         caching = buffer == "max" ? 8000 : buffer == "low" ? 1500 : 3500
@@ -151,6 +162,8 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
         m.addOption(":network-caching=\(caching)")
         m.addOption(":http-user-agent=\(Net.ua)")
         m.addOption(":http-reconnect")
+        if let l = AudioPref.lang { m.addOption(":audio-language=\(l),\(AudioPref.name)") }
+        langChecked = false
         if startAt > 0 { m.addOption(":start-time=\(Int(startAt))") }
         mp.media = m
         onState?(.loading)
@@ -161,7 +174,7 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             switch self.mp.state {
-            case .playing: self.onState?(.playing)
+            case .playing: self.preferLanguage(); self.onState?(.playing)
             case .paused: self.onState?(.paused)
             case .opening, .buffering: if !self.mp.isPlaying { self.onState?(.loading) }
             case .ended: self.onState?(.ended)
@@ -171,7 +184,16 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
         }
     }
     func mediaPlayerTimeChanged(_ aNotification: Notification) {
-        DispatchQueue.main.async { [weak self] in if self?.mp.isPlaying == true { self?.onState?(.playing) } }
+        DispatchQueue.main.async { [weak self] in if self?.mp.isPlaying == true { self?.preferLanguage(); self?.onState?(.playing) } }
+    }
+    /// Once the tracks are known, switch to the preferred language if VLC started on another one (names look like "Track 2 - [English]").
+    private func preferLanguage() {
+        guard !langChecked, !AudioPref.name.isEmpty else { return }
+        let names = (mp.audioTrackNames as? [String]) ?? [], idx = (mp.audioTrackIndexes as? [NSNumber]) ?? []
+        guard names.count > 1, names.count == idx.count else { return } // "Disable" is always listed first
+        langChecked = true
+        let hits = zip(names, idx).filter { $0.0.localizedCaseInsensitiveContains(AudioPref.name) }.map { $0.1.int32Value }
+        if let first = hits.first, !hits.contains(mp.currentAudioTrackIndex) { mp.currentAudioTrackIndex = first }
     }
 
     var time: Double { Double(mp.time.intValue) / 1000 }
