@@ -1,7 +1,7 @@
 /* Demo mode: a built-in library, so anyone (including App Review) can try every part of Halo Play without a TV service.
  * It answers the same requests a provider would, so the rest of the app runs exactly as normal.
  *  - Films and series are Blender Foundation open movies, played from Blender's own video site. (CC) Blender Foundation | studio.blender.org
- *  - Channels, programmes, teams and logos are made up. They play openly licensed test streams. */
+ *  - Channels, programmes, teams and logos are made up. They play the open films too. */
 (function () {
   'use strict';
   const HOST = 'demo.haloplay.invalid';
@@ -40,8 +40,7 @@
   // Sport channels have matches and, in between, programmes ("after" comes straight after a match).
   const GROUNDS = { Northgate: 'Canal Road', Saltmarsh: 'the Breakwater', Hillcrest: 'Top Field', Dockside: 'Quay Lane', 'Ferry Lane': 'the Slipway' };
   const CUP = ['Northgate v Eastbridge', 'Saltmarsh v Quayside', 'Hillcrest v Northgate'], sport = (matches, after, ...between) => ({ matches, after, between });
-  const LIVE_URLS = ['https://ireplay.tv/test/blender.m3u8', 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8', 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-    'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8', 'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8'];
+  const LIVE_URLS = ['https://ireplay.tv/test/blender.m3u8', film('coffee').url, film('bbb').url, film('hero').url, film('tos').url];
   const GROUPS = [
     ['11', 'UK| ENTERTAINMENT', [
       ['Harbour One', '1', 4, ['The Allotment', 'Harbour Tonight', 'Cold Start', 'Late Kettle', 'Mending Shed', 'Coast Roads']], ['Harbour Two', '2', 3, ['Mending Shed', 'Breakwater', 'Two at Ten', 'Quiet Hour', 'The Corner Shop', 'Moor to Sea']],

@@ -40,7 +40,7 @@ final class PlayerViewController: UIViewController {
     private let closeBtn = UIButton(type: .system), pipBtn = UIButton(type: .system), route = AVRoutePickerView()
     private let playBtn = UIButton(type: .system), backBtn = UIButton(type: .system), fwdBtn = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .large)
-    private let slider = UISlider(), timeLbl = UILabel(), durLbl = UILabel(), livePill = UILabel()
+    private let slider = UISlider(), timeLbl = UILabel(), durLbl = UILabel(), livePill = UILabel(), liveGap = UIView()
     private let tracksBtn = UIButton(type: .system), fillBtn = UIButton(type: .system), nextBtn = UIButton(type: .system)
     private let note = UILabel(), retryBtn = UIButton(type: .system)
     private let skipCard = UIView(), skipLbl = UILabel(), skipBtn = UIButton(type: .system), keepBtn = UIButton(type: .system)
@@ -241,7 +241,7 @@ final class PlayerViewController: UIViewController {
         durLbl.text = d > 0 ? "-" + fmt(max(0, d - t)) : ""
         let vod = !payload.live && d > 0
         slider.isHidden = !vod; durLbl.isHidden = !vod; backBtn.isHidden = !vod; fwdBtn.isHidden = !vod
-        livePill.isHidden = !payload.live; timeLbl.isHidden = payload.live
+        livePill.isHidden = !payload.live; liveGap.isHidden = !payload.live; timeLbl.isHidden = payload.live
         if t > 0, d > 0, !payload.live { progress[current.id] = (t, d) }
         // Credits: near the end of an episode with another one after it.
         if hasNext, d > 0, t > 60, d - t <= max(120, d / 20), !skipDismissed.contains(index), state == .playing {
@@ -413,12 +413,13 @@ final class PlayerViewController: UIViewController {
         for l in [timeLbl, durLbl] { l.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold); l.textColor = .white }
         livePill.text = "  LIVE  "; livePill.font = .systemFont(ofSize: 12, weight: .heavy); livePill.textColor = .white
         livePill.backgroundColor = Theme.red; livePill.layer.cornerRadius = 6; livePill.clipsToBounds = true
+        livePill.setContentHuggingPriority(.required, for: .horizontal); liveGap.setContentHuggingPriority(.init(1), for: .horizontal)
         icon(tracksBtn, "captions.bubble"); tracksBtn.showsMenuAsPrimaryAction = true
         tracksBtn.menu = UIMenu(title: "", children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.engine?.trackMenu { self?.refreshTracks() } ?? []) }])
         icon(fillBtn, "arrow.up.left.and.arrow.down.right"); fillBtn.addTarget(self, action: #selector(doFill), for: .touchUpInside)
         nextBtn.setTitle("  Next episode", for: .normal); icon(nextBtn, "forward.end.fill", 15); nextBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
         nextBtn.addTarget(self, action: #selector(doNext), for: .touchUpInside)
-        let bottom = UIStackView(arrangedSubviews: [livePill, timeLbl, slider, durLbl, nextBtn, tracksBtn, fillBtn]); bottom.spacing = 14; bottom.alignment = .center
+        let bottom = UIStackView(arrangedSubviews: [livePill, liveGap, timeLbl, slider, durLbl, nextBtn, tracksBtn, fillBtn]); bottom.spacing = 14; bottom.alignment = .center
         bottom.translatesAutoresizingMaskIntoConstraints = false
         slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         controls.addSubview(bottom)
