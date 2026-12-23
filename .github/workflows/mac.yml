@@ -1,0 +1,119 @@
+name: Build Mac app
+
+# Builds Halo Play for Mac, signs it, has Apple check it (notarise) and puts it in a draft release.
+# Secrets: MAC_SIGN_KEY (private key of the Developer ID certificate) and the ASC_* keys the iPhone build uses.
+on:
+  push:
+    branches: [main]
+    paths: ['mac/**', '.github/workflows/mac.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      MAC_SIGN_KEY: ${{ secrets.MAC_SIGN_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Signing key and certificate
+        run: |
+          [ -n "$MAC_SIGN_KEY" ] || { echo "::error::Add the MAC_SIGN_KEY secret first (Settings > Secrets and variables > Actions)."; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" -q install pyjwt cryptography
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import os, re, json, time, base64, subprocess, urllib.request, jwt
+          from cryptography import x509
+          from cryptography.hazmat.primitives import serialization as s
+          T = os.environ['RUNNER_TEMP']
+          def pem(raw, kind):
+              raw = raw.replace('\r', '').replace('\\n', '\n').strip().strip('"').strip("'")
+              if 'BEGIN' not in raw:
+                  try:
+                      d = base64.b64decode(re.sub(r'\s+', '', raw)).decode()
+                      if 'BEGIN' in d: raw = d
+                  except Exception: pass
+              b = re.sub(r'[^A-Za-z0-9+/=]', '', re.sub(r'-----[A-Z ]+-----', '', raw))
+              return '-----BEGIN %s-----\n%s\n-----END %s-----\n' % (kind, '\n'.join(b[i:i+64] for i in range(0, len(b), 64)), kind)
+          p8 = pem(os.environ['ASC_KEY_P8'], 'PRIVATE KEY')
+          open(T + '/asc.p8', 'w').write(p8); os.chmod(T + '/asc.p8', 0o600)
+          key = s.load_pem_private_key(pem(os.environ['MAC_SIGN_KEY'], 'PRIVATE KEY').encode(), None)
+          mine = key.public_key().public_numbers()
+          now = int(time.time())
+          tok = jwt.encode({'iss': os.environ['ASC_ISSUER_ID'], 'iat': now, 'exp': now + 600, 'aud': 'appstoreconnect-v1'}, p8, algorithm='ES256', headers={'kid': os.environ['ASC_KEY_ID']})
+          r = urllib.request.Request('https://api.appstoreconnect.apple.com/v1/certificates?limit=200', headers={'Authorization': 'Bearer ' + tok})
+          cert = None
+          for c in json.load(urllib.request.urlopen(r))['data']:
+              a = c['attributes']; print('Apple has:', a['certificateType'], a.get('expirationDate'))
+              if not a.get('certificateContent'): continue
+              x = x509.load_der_x509_certificate(base64.b64decode(a['certificateContent']))
+              if x.public_key().public_numbers() == mine: cert = x
+          assert cert, 'No certificate on the Apple account matches MAC_SIGN_KEY'
+          open(T + '/key.pem', 'wb').write(key.private_bytes(s.Encoding.PEM, s.PrivateFormat.TraditionalOpenSSL, s.NoEncryption()))
+          open(T + '/cert.pem', 'wb').write(cert.public_bytes(s.Encoding.PEM))
+          PY
+          K="$RUNNER_TEMP/sign.keychain-db"; P=$(uuidgen)
+          security create-keychain -p "$P" "$K"; security set-keychain-settings -lut 7200 "$K"; security unlock-keychain -p "$P" "$K"
+          curl -fsSL -o "$RUNNER_TEMP/g2.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/g2.cer" -k "$K"
+          security import "$RUNNER_TEMP/key.pem" -k "$K" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/cert.pem" -k "$K"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$P" "$K" > /dev/null
+          security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/key.pem"
+          H=$(security find-identity -v -p codesigning "$K" | grep "Developer ID Application" | head -1 | awk '{print $2}')
+          [ -n "$H" ] || { echo "::error::The signing identity isn't usable"; exit 1; }
+          echo "SIGN_IDENTITY=$H" >> "$GITHUB_ENV"; echo "ASC_KEY_FILE=$RUNNER_TEMP/asc.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign and notarise the app
+        working-directory: mac
+        run: |
+          npm ci && node --test test/core.test.js && node build/package-mac.js universal
+          APP="dist/Halo Play-darwin-universal/Halo Play.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          spctl -a -vv -t exec "$APP"
+
+      - name: Disk image
+        working-directory: mac
+        run: |
+          mkdir dmg && ditto "dist/Halo Play-darwin-universal/Halo Play.app" "dmg/Halo Play.app" && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Halo Play" -srcfolder dmg -ov -format ULFO Halo-Play-Mac.dmg
+          codesign --sign "$SIGN_IDENTITY" --timestamp Halo-Play-Mac.dmg
+          xcrun notarytool submit Halo-Play-Mac.dmg --key "$ASC_KEY_FILE" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
+          xcrun stapler staple Halo-Play-Mac.dmg
+          spctl -a -vv -t open --context context:primary-signature Halo-Play-Mac.dmg
+          ls -lh Halo-Play-Mac.dmg
+
+      - name: Check it opens
+        working-directory: mac
+        run: |
+          open -n "dist/Halo Play-darwin-universal/Halo Play.app"; sleep 15
+          pgrep -fl "Halo Play" | head -3; screencapture -x shot.png || true; pkill -f "Halo Play" || true
+
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-check, path: mac/shot.png, if-no-files-found: ignore }
+
+      - name: Draft release
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          V=$(node -p "require('./mac/package.json').version")
+          gh release delete "mac-v$V" --yes 2>/dev/null || true
+          # A draft, and never "latest": the Firestick download link follows the latest release.
+          gh release create "mac-v$V" mac/Halo-Play-Mac.dmg --draft --latest=false --title "Halo Play for Mac $V" --notes "Signed and notarised by Apple. Open the disk image and drag Halo Play to Applications."
+
+      - name: Clean up
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/sign.keychain-db" || true; rm -f "$RUNNER_TEMP/asc.p8"

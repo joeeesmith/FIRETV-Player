@@ -1,0 +1,21 @@
+{
+  "name": "iptv-player",
+  "productName": "IPTV Player",
+  "version": "1.8.0",
+  "description": "A premium player for Xtream Codes-compatible IPTV services. Player only \u2014 no content included.",
+  "main": "main/boot.js",
+  "author": "IPTV Player",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/core.test.js",
+    "vendor": "node build/vendor.js",
+    "package:mac": "node build/package-mac.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^37.10.3",
+    "hls.js": "^1.7.4",
+    "mpegts.js": "^1.8.2"
+  }
+}
