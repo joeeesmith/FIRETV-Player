@@ -10,6 +10,14 @@ service cloud.firestore {
         && request.resource.data.data.size() < 800000;
       allow list, delete: if false;
     }
+    // Beta sign-ups from the website: anyone can add an address, nobody can read, change or delete them from outside.
+    match /beta/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['email'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.email.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$');
+      allow get, list, update, delete: if false;
+    }
     // Short-lived pairing codes: a new device swaps the code for the sync key.
     match /pairs/{code} {
       allow get: if code.size() == 8 && resource.data.expires > request.time;

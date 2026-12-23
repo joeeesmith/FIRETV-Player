@@ -2,7 +2,7 @@
 
 Last updated: 23 December 2026
 
-This policy covers Halo Play for iPhone and iPad. "We" means the developer named on the app's App Store page.
+This policy covers Halo Play for iPhone and iPad, and beta sign-ups on the Halo Play website. "We" means the developer named on the app's App Store page.
 
 ## In short
 
@@ -45,6 +45,10 @@ This erases the stored favourites, history, profiles and preferences, and turns 
 - **Demo mode**, if you choose it, plays openly licensed videos from public hosts: Blender Foundation, Mux, Unified Streaming and iReplay.
 
 As with any website, these services can see your IP address.
+
+## Beta sign-ups on our website
+
+If you leave your email address to join the beta, we store it in Google Cloud Firestore in a European data centre. We use it only to invite you to the beta and to tell you about it, and we don't pass it on, except to Apple to send the TestFlight invite. We delete the list when the beta ends. To be removed sooner, ask through the [support page](support.md) without posting your address, and we'll arrange it privately.
 
 ## Children
 
