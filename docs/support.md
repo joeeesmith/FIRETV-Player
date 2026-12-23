@@ -16,7 +16,7 @@ Please tell us your device, your iOS version, your Halo Play version (**Settings
 The server URL, username and password from your TV provider.
 
 **I don't have a provider. Can I try the app?**
-Yes. Tap **Try the demo** on the first screen. It plays openly licensed short films.
+Yes. Tap **Try the demo** on the first screen. It has made-up channels and openly licensed short films, and needs no login.
 
 **I can't sign in.**
 Check the server URL, including any port number such as `:8080`. If it still fails, ask your provider whether your account is active.

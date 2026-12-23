@@ -1,6 +1,6 @@
 # Halo Play privacy policy
 
-Last updated: 21 December 2026
+Last updated: 23 December 2026
 
 This policy covers Halo Play for iPhone and iPad. "We" means the developer named on the app's App Store page.
 
@@ -42,7 +42,7 @@ This erases the stored favourites, history, profiles and preferences, and turns 
 ## Other services your device contacts
 
 - **Your TV provider**, and any servers it uses for streams and artwork. Its own privacy policy applies.
-- **Demo mode**, if you choose it, plays openly licensed videos from public hosts: Mux, Unified Streaming, the Internet Archive, iReplay and Apple.
+- **Demo mode**, if you choose it, plays openly licensed videos from public hosts: Blender Foundation, Mux, Unified Streaming, Akamai, iReplay and Apple.
 
 As with any website, these services can see your IP address.
 

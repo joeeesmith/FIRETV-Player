@@ -58,16 +58,24 @@ jobs:
             [ -n "$DEV" ] || continue
             xcrun simctl boot "$DEV" || true
             xcrun simctl bootstatus "$DEV" -b
-            xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+            # British English and a 24-hour clock for the App Store pictures (needs a restart to stick).
+            xcrun simctl spawn "$DEV" defaults write "Apple Global Domain" AppleLanguages -array en-GB || true
+            xcrun simctl spawn "$DEV" defaults write "Apple Global Domain" AppleLocale -string en_GB || true
+            xcrun simctl shutdown "$DEV" || true
+            xcrun simctl boot "$DEV" || true
+            xcrun simctl bootstatus "$DEV" -b
+            xcrun simctl status_bar "$DEV" override --time 20:12 --batteryState discharging --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4 --operatorName "" || true
             xcrun simctl install "$DEV" $APP
-            xcrun simctl launch "$DEV" $ID; sleep 12
-            xcrun simctl io "$DEV" screenshot ../ci-shots/$N-0-signin.png
-            for S in home live live-hold live-detail movies movie series who live-play movie-play; do
-              xcrun simctl terminate "$DEV" $ID || true
-              xcrun simctl launch "$DEV" $ID -shot $S
-              case $S in *play) sleep 32;; *) sleep 16;; esac
-              xcrun simctl io "$DEV" screenshot ../ci-shots/$N-$S.png
-            done
+            # A simulator hiccup must not stop the upload to TestFlight.
+            shot() { xcrun simctl io "$DEV" screenshot "../ci-shots/$N-$1.png" || true; }
+            start() { xcrun simctl launch "$DEV" $ID -AppleLanguages "(en-GB)" -AppleLocale en_GB "$@"; }
+            open_at() { xcrun simctl terminate "$DEV" $ID || true; start "$@" || { sleep 6; start "$@"; } || true; }
+            open_at; sleep 12; shot 0-signin
+            open_at -shot home; sleep 26; shot home   # signs in to the demo and sets up the family first
+            for S in home-cw guide sport channel hold matches movies movie series who; do open_at -shot $S; sleep 13; shot $S; done
+            open_at -shot play; sleep 17; for I in 1 2 3 4 5; do shot play-$I; sleep 2; done
+            open_at -shot live; sleep 24; shot live
+            open_at -shot catchup; sleep 24; shot catchup
             xcrun simctl shutdown "$DEV" || true
           done
 

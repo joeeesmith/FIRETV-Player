@@ -77,6 +77,7 @@
   let info = null;
   const ready = (async () => {
     info = await bridge('info');
+    if (info.shot) shotClock();
     creds = info.creds || null;
     servers = (await storeRead('servers')) || { backups: [], active: null };
   })();
@@ -85,6 +86,7 @@
   window.native = {
     platform: 'ios',
     demo: HaloDemo.creds,
+    links: { support: 'https://github.com/joeeesmith/FIRETV-Player/blob/main/docs/support.md', privacy: 'https://github.com/joeeesmith/FIRETV-Player/blob/main/docs/privacy.md' }, // open in Safari
     info: after(() => ({ version: info.version, platform: 'ios', arch: 'arm64', electron: '', hasConnection: !!creds, connection: creds ? { server: creds.server, username: creds.username } : null })),
     testConfig: async () => null,
     currentConnection: after(() => (creds ? Object.assign({}, creds) : null)),
@@ -171,7 +173,7 @@
     nextServer: after(async () => { const list = allServers(), act = activeServer(); if (list.length < 2) return null; const nx = list[(list.indexOf(act) + 1) % list.length]; setActive(nx); return { server: nx }; }),
     connections: after(async () => { try { const a = await client().authenticate(); return { active: a.activeConnections, max: a.maxConnections }; } catch (e) { return errOut(e); } }),
     speedTest: after(async (kind, id, ext) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const r = await bridge('speedTest', { url: HaloDemo.is(creds.server) ? HaloDemo.stream('movie', 9004) : kind === 'movie' ? c.movieURL(id, ext) : c.liveURL(id, 'ts') }); return r.error ? { error: { message: r.error, hint: '' } } : { mbps: r.mbps, kind }; }),
-    probeStreams: after(async (ids) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const list = (ids || []).slice(0, 25); const r = await bridge('probe', { urls: list.map((id) => (HaloDemo.is(creds.server) ? HaloDemo.stream('live', id) : c.liveURL(id, 'ts'))) }); const results = {}; list.forEach((id, i) => { results[id] = !!(r.ok && r.ok[i]); }); return { results }; }),
+    probeStreams: after(async (ids) => { const c = client(); if (!c) return errOut(new C.XtreamError('invalidCredentials')); const list = (ids || []).slice(0, 25); const r = await bridge('probe', { urls: list.map((id) => (HaloDemo.is(creds.server) ? HaloDemo.stream('movie', 9010) : c.liveURL(id, 'ts'))) }); const results = {}; list.forEach((id, i) => { results[id] = !!(r.ok && r.ok[i]); }); return { results }; }),
     onProbeProgress: (fn) => { listeners['probe:progress'] = [fn]; },
     syncHttp: (method, url, body) => bridge('syncHttp', { method, url, body: body || '' }),
     diagnostics: async (extra) => { const t = `Halo Play ${info && info.version} · iOS\n${extra || ''}`; await bridge('copy', { text: C.redact(t, creds ? [creds.username, creds.password] : []) }); return t; },
@@ -181,26 +183,60 @@
     nativePlay: (payload) => bridge('play', { payload: JSON.stringify(payload) }).then((s) => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } }),
   };
 
-  // Development builds only: opens a given screen of the demo for the automatic screenshots (see .github/workflows/ios.yml).
+  // ── Development builds only: opens a given screen of the demo for the App Store pictures (see .github/workflows/ios.yml) ──
+  /** Every picture is taken at 20:12 on the same evening. */
+  function shotClock() {
+    const Real = window.Date, t = new Real(); t.setHours(20, 12, 0, 0);
+    const skew = t - Real.now();
+    window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + skew); } static now() { return Real.now() + skew; } };
+  }
+  /** A family of four who've been watching things. */
+  async function shotFamily() {
+    const t = Date.now(), H = 3600e3, cat = await storeRead('catalog');
+    const who = (id, name, color, emoji) => ({ id, name, color, emoji, kids: false, pin: null, updatedAt: t });
+    const film = (n) => cat.movies.find((m) => m.name.indexOf(n) === 0), chan = (n) => cat.live.find((c) => c.name.indexOf(n) > 0), club = cat.series.find((x) => /Club/.test(x.name));
+    const seenFilm = (n, k, position, duration, ago) => { const m = film(n); return { kind: 'movie', id: String(m.id), name: m.name, artwork: m.poster, wide: `demo/w-${k}.jpg`, ext: m.ext, position, duration, updatedAt: t - ago * H }; };
+    const seenChan = (n, name, ago) => { const c = chan(n); return { kind: 'live', id: String(c.id), name, artwork: c.logo, updatedAt: t - ago * H }; };
+    const fav = (kind, x, name) => ({ kind, id: String(x.id), name: name || x.name, artwork: x.poster || x.logo || x.cover, addedAt: t - 48 * H });
+    window.native.write = async () => true; // the app saves its own copy as the page reloads; keep ours
+    await storeWrite('profiles', { v: 1, currentId: 'main', ask: false, removed: {}, list: [who('main', 'Sam', '#C70000', ''), who('p2', 'Alex', '#00A7A0', ''), who('p3', 'Ellie', '#D0D3FF', '🦄'), who('p4', 'Max', '#00558C', '⚽')] });
+    await storeWrite('library', { overrides: {}, lastEpisodeBySeries: { [String(club.id)]: '9122' }, history: [
+      seenFilm('Sprite Fright', 'sprite', 412, 630, 1), seenChan('PITCH ONE', 'Pitch One', 3),
+      { kind: 'episode', id: '9122', name: 'Sintel', seriesId: club.id, seriesName: club.name, season: 1, episode: 2, artwork: 'demo/w-sintel.jpg', cover: club.cover, position: 351, duration: 888, updatedAt: t - 22 * H },
+      seenFilm('Spring', 'spring', 150, 464, 26), seenFilm('Wing It!', 'wingit', SHOT_AT, 238, 50), seenChan('LANTERN', 'Lantern', 60)],
+      favourites: [fav('live', chan('PITCH ONE'), 'Pitch One'), fav('live', chan('HARBOUR ONE'), 'Harbour One'), fav('movie', film('Charge')), fav('live', chan('REEL ONE'), 'Reel One')] });
+    await storeWrite('shots', 1);
+  }
+  const SHOT_AT = 140; // where Wing It! carries on from in the picture of the player
   ready.then(async () => {
     if (!info.shot) return;
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const $ = (q) => document.querySelector(q);
-    const until = async (q) => { for (let i = 0; i < 60 && !$(q); i++) await wait(250); return $(q); };
-    const tap = async (q) => { const e = await until(q); if (e) e.click(); await wait(900); };
+    const until = async (find) => { for (let i = 0; i < 80 && !find(); i++) await wait(250); return find(); };
+    const tap = async (q) => { const e = await until(typeof q === 'string' ? () => $(q) : q); if (e) e.click(); await wait(900); };
+    const named = (q, re) => () => [...document.querySelectorAll(q)].find((e) => re.test(e.textContent));
     if (!creds) await tap('.try-demo');
-    await until('.rb.play'); await wait(1500);
+    await tap('[data-nav="home"]'); await until(() => $('.rb.play')); await wait(1200);
+    if (!(await storeRead('shots'))) { await shotFamily(); location.reload(); return; }
     const [a, b] = info.shot.split('-');
-    if (a === 'live') {
-      await tap('[data-nav="live"]');
-      if (b) await tap('[data-cat="_all"]');
-      if (b === 'detail') await tap('.chinfo');
-      if (b === 'play') await tap('.ch');
-      if (b === 'hold') $('.ch').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    }
-    if (a === 'movies') { await tap('[data-nav="movies"]'); }
-    if (a === 'movie') { await tap('[data-nav="movies"]'); await tap('.vbox .card'); if (b) await tap('.rb.play'); }
-    if (a === 'series') { await tap('[data-nav="series"]'); await tap('.vbox .card'); }
+    const guide = async () => {
+      await tap('[data-nav="live"]'); await until(() => $('[data-grp="sports"]'));
+      for (const id of ['sports', 'ent']) { const g = $(`[data-grp="${id}"]`); if (g && g.classList.contains('open') !== (id === 'sports')) await tap(`[data-grp="${id}"]`); }
+    };
+    const allSport = () => tap('[data-cat^="g:sports"]');
+    if (a === 'home' && b) { named('.section-h', /Continue watching/)().scrollIntoView(); $('.page').scrollTop -= 76; }
+    if (a === 'guide') { await guide(); await allSport(); await tap('.mback.to-cats'); await guide(); }
+    if (a === 'sport' || a === 'channel' || a === 'hold' || a === 'live' || a === 'catchup') { await guide(); await allSport(); }
+    if (a === 'channel') await tap(() => { const c = named('.ch', /Pitch One/)(); return c && c.querySelector('.chinfo'); });
+    if (a === 'live') await tap(named('.ch', /Pitch One/));
+    if (a === 'hold') named('.ch', /Pitch One/)().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    if (a === 'catchup') { await tap(() => { const c = named('.ch', /Pitch One/)(); return c && c.querySelector('.chinfo'); }); await tap(named('.seg button', /Catch-up/)); await tap('[data-catchup]'); }
+    if (a === 'matches') { await tap('[data-more]'); await tap('[data-go="matches"],[data-nav="matches"]'); const q = await until(() => $('#mq')); q.value = 'Northgate'; q.dispatchEvent(new Event('input')); }
+    if (a === 'movies') await tap('[data-nav="movies"]');
+    if (a === 'movie') { await tap('[data-nav="movies"]'); await tap(named('.vbox .card', /Sprite/)); }
+    if (a === 'series') { await tap('[data-nav="series"]'); await tap(named('.vbox .card', /Club/)); }
+    if (a === 'play') await tap('.rb.play');
     if (a === 'who') { await tap('[data-more]'); await tap('[data-sw]'); }
+    window.__shotDone = true;
   });
 })();

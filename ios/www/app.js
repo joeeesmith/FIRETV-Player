@@ -487,6 +487,7 @@
       if (ls.v === 2 && ls.cat) S.live.cat = ls.cat;
     }
     enterApp();
+    if (N.updateCheck) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 3600e3); }
     revalidate();
     if (!S.catalog || C.needsRefresh(S.catalog.syncedAt, S.settings.autoRefreshHours)) refresh();
     if (!('size' in saved)) setTimeout(() => sizeModal(), 600);
@@ -665,8 +666,8 @@
           ${fromTest ? `<div class="tiny" style="color:var(--text-3)">Test account loaded from ${esc(pre.source || 'LocalTestConfig.json')}</div>` : ''}
           <div class="row">${isEdit ? '<button type="button" class="btn ghost cancel">Cancel</button>' : ''}<span class="spacer"></span>
             <button class="btn primary go" type="submit">${isEdit ? 'Save &amp; reconnect' : 'Connect'}</button></div>
-          ${MOBILE && N.demo && !isEdit ? `<div class="demo-row"><span class="muted">No service to hand?</span><button type="button" class="btn ghost try-demo">${icon('play')} Try the demo</button></div>` : ''}
-          <div class="tiny muted">${APP} is a media player only. It doesn't provide channels or content — connect a service you're authorised to use. Your password is ${MOBILE ? 'stored in your iPhone\'s Keychain' : 'encrypted with your Mac\'s Keychain'}.</div>
+          ${MOBILE && N.demo && !isEdit ? `<div class="demo-row"><div><b>Just having a look?</b><div class="muted tiny">Made-up channels and free films. No login needed.</div></div><button type="button" class="btn ghost try-demo">${icon('play')} Try the demo</button></div>` : ''}
+          <div class="tiny muted">${APP} is a media player only. It doesn't provide channels or content — connect a service you're authorised to use. Your password is ${MOBILE ? 'kept in the Keychain on this device' : 'encrypted with your Mac\'s Keychain'}.</div>
         </form>
       </div>`;
     const form = $('form', root);
@@ -762,7 +763,39 @@
     $$('[data-nav]', $('#sidebar')).forEach((b) => { b.onclick = () => go(b.dataset.nav); });
     renderSyncBox();
   }
+  // ── App updates (Mac): checked at start and every few hours; one click downloads and restarts.
+  async function checkUpdate(loud) {
+    if (!N.updateCheck || (S.update && S.update.busy)) return;
+    S.update = Object.assign({}, S.update, { busy: 'Checking…' }); paintUpdate();
+    const r = await N.updateCheck();
+    S.update = Object.assign({}, r, { at: Date.now() });
+    paintUpdate();
+    if (loud) toast(r.error ? 'Couldn\'t check for updates. Are you online?' : r.available ? `Version ${r.latest} is ready to install` : 'You have the latest version');
+  }
+  async function installUpdate() {
+    if (!S.update || !S.update.available || S.update.busy) return;
+    S.update.busy = 'Downloading…'; paintUpdate();
+    const r = await N.updateInstall();
+    if (r.restarting) { S.update.busy = 'Restarting…'; paintUpdate(); return; }
+    S.update.busy = null; paintUpdate();
+    toast(r.error ? 'Update failed: ' + r.error : 'You have the latest version');
+  }
+  function paintUpdate() {
+    renderSyncBox();
+    if (S.section === 'settings' && S.pane === 'application' && $('#pane')) paintPane($('#pane'));
+  }
+  function updateCard() {
+    const u = S.update || {};
+    return card('App updates', srow(u.available ? `Version ${u.latest} is available` : 'Version ' + S.info.version, u.full ? 'This one needs a fresh copy of the app. Ask for the latest download.' : u.available ? u.notes || 'Takes a few seconds. The app restarts by itself.' : u.error ? 'Couldn\'t check. Are you online?' : u.at ? 'You have the latest version.' : 'New versions install from here. No downloads to unzip.',
+      u.busy ? `<span class="row"><span class="spinner small"></span>${esc(u.busy)}</span>` : u.available && !u.full ? '<button class="btn primary small" data-act="update-install">Update and restart</button>' : '<button class="btn ghost small" data-act="update-check">Check for updates</button>'));
+  }
   function renderSyncBox() {
+    const u = S.update;
+    let ub = $('#update-box');
+    if (u && u.available && !u.full) {
+      if (!ub) { ub = document.createElement('button'); ub.id = 'update-box'; ub.className = 'btn primary small'; ub.style.cssText = 'margin:0 12px 10px;justify-content:center'; ub.onclick = installUpdate; const sb = $('#sync-box'); if (sb) sb.before(ub); }
+      ub.innerHTML = u.busy ? `<span class="spinner small"></span> ${esc(u.busy)}` : `Update to ${esc(u.latest)}`;
+    } else if (ub) ub.remove();
     const box = $('#sync-box');
     if (!box) return;
     if (S.sync.busy) {
@@ -786,9 +819,12 @@
     main.onclick = null;
     main.oncontextmenu = null;
     document.body.dataset.sec = S.section;
+    document.body.classList.remove('scrolled');
     fn(main);
     paintRefreshBtn();
   }
+  // Phones: the refresh button steps aside once you scroll down the Home page.
+  if (MOBILE) document.addEventListener('scroll', (e) => { if (e.target.matches && e.target.matches('.heroed > .page')) document.body.classList.toggle('scrolled', e.target.scrollTop > 40); }, { capture: true, passive: true });
 
   // ── Refresh button (top-right corner, on every screen): reloads channels and the TV guide, with a running timer.
   const RF = { start: 0, done: 0, took: 0, timer: null };
@@ -882,6 +918,7 @@
   function hiddenToggle(kind) {
     const on = S.showHidden.has(kind);
     const n = S.sections[kind].hiddenCount;
+    if (MOBILE && !on && !n) return ''; // nothing hidden, and room is tight
     return `<button class="btn ghost small" data-hidden-toggle="${kind}" ${!on && !n ? 'disabled' : ''} title="Items without an accepted language marker are hidden. Show them to review or restore false positives.">${icon(on ? 'eyeoff' : 'eye')} ${on ? 'Hide filtered' : `Show hidden (${fmt.n(n)})`}</button>`;
   }
   document.addEventListener('click', (e) => {
@@ -915,7 +952,7 @@
     if (hero && !hd && !S._heroLoading) { S._heroLoading = true; N.movieDetails(hero.id).then((r) => { S._heroLoading = false; if (r && r.data) { S.movieCache[hero.id] = r.data; if (S.section === 'home' && !S.player) renderMain(); } }); }
     const heroFav = hero && isFav('movie', hero.id);
     const heroBlock = hero ? heroHTML({ tall: true, kicker: `${yearOf(hero) >= THIS_YEAR ? 'New release' : 'Recently added'} · ${greet}`, title: hero.name, rating: (hd && hd.rating) || hero.rating, year: yearOf(hero),
-      extra: [hd && hd.duration ? fmt.runtime(hd.duration) : '', (hero.ext || '').toUpperCase()], genres: genresOf(hd && hd.genre), plot: hd ? hd.plot : '', backdrop: hd && hd.backdrop, poster: hero.poster,
+      extra: [hd && hd.duration ? fmt.runtime(hd.duration) : '', MOBILE ? '' : (hero.ext || '').toUpperCase()], genres: genresOf(hd && hd.genre), plot: hd ? hd.plot : '', backdrop: hd && hd.backdrop, poster: hero.poster,
       buttons: [{ a: 'hero-play', play: true, label: 'Play' }, { a: 'hero-info', ic: 'info', label: 'More info' }, { a: 'hero-fav', ic: heroFav ? 'check' : 'plus', on: heroFav, label: heroFav ? 'In Favourites' : 'Add to Favourites' }] }) : '';
     const favs = S.lib.favourites.slice(0, 20);
     const newM = M().recentlyAdded(20), newS = SE().recentlyAdded(20);
@@ -927,7 +964,7 @@
       banners.push(`<div class="banner info">${icon('info')}<span class="grow">Your language filter is hiding everything. Adjust the accepted keywords in Settings.</span><button class="btn ghost small" data-act="settings-filter">Open Settings</button></div>`);
     const tile = (id, label, ic, n, sub, hl) => `<button class="tile ${hl ? 'hl' : ''}" data-nav-go="${id}"><div class="row"><div class="ic">${icon(ic)}</div><span class="spacer"></span><div class="arrow">${icon('arrow')}</div></div><div class="big">${fmt.n(n)}</div><div class="lbl"><span>${label}</span><span>${sub}</span></div></button>`;
     const poster = (kind, it, sub) => `<div class="card" style="width:140px" data-open="${kind}:${it.id}"><div style="position:relative">${art(kind === 'movie' ? it.poster : it.cover, it.name, { icon: kind === 'movie' ? 'film' : 'tv' })}${isFav(kind, it.id) ? `<div class="badges"><span class="heart">${ficon('heart')}</span></div>` : ''}</div><div class="t">${esc(it.name)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div>`;
-    main.innerHTML = `<div class="view"><div class="topbar drag"></div><div class="scroll page" style="flex:1">${heroBlock}
+    main.innerHTML = `<div class="view${hero ? ' heroed' : ''}"><div class="topbar drag"></div><div class="scroll page" style="flex:1">${heroBlock}
       <div class="row libhead" style="align-items:flex-end;margin-top:${hero ? 26 : 0}px">
         <div><h1 style="${hero ? 'font-size:1.4em' : ''}">${hero ? 'Your library' : greet}</h1><div class="muted row" style="margin-top:6px;gap:8px">
           ${a ? `<span class="pill ${a.auth && (!a.status || a.status.toLowerCase() === 'active') ? '' : 'warn'}">${esc((a.status || 'Active').toUpperCase())}</span>` : ''}
@@ -953,7 +990,7 @@
  ${cw.length ? `<div class="section-h"><h2>Continue watching</h2></div><div class="hrow">${cw.map((r) => r.kind === 'live' ? `
         <div class="card wide live-cw" style="width:260px" data-resume="live:${esc(r.id)}"><div style="position:relative">${art(r.artwork, r.name, { fit: true, icon: 'tv' })}<div class="badges"><span class="pill red">LIVE</span></div></div>
         <div class="t">${esc(r.name)}</div><div class="s">Watched ${fmt.ago(r.updatedAt)}</div></div>` : `
-        <div class="card wide" style="width:260px" data-resume="${r.kind}:${esc(r.id)}"><div style="position:relative">${art(r.artwork, r.seriesName || r.name, { icon: r.kind === 'episode' ? 'tv' : 'film' })}<div class="bar"><div class="progress"><div style="width:${Math.round((r.position / r.duration) * 100)}%"></div></div></div></div>
+        <div class="card wide" style="width:260px" data-resume="${r.kind}:${esc(r.id)}"><div style="position:relative">${art(r.wide || r.artwork, r.seriesName || r.name, { icon: r.kind === 'episode' ? 'tv' : 'film' })}<div class="bar"><div class="progress"><div style="width:${Math.round((r.position / r.duration) * 100)}%"></div></div></div></div>
         <div class="t">${esc(r.seriesName || r.name)}</div><div class="s">${r.kind === 'episode' ? `S${r.season} E${r.episode} · ` : ''}${fmt.dur(r.duration - r.position)} left</div></div>`).join('')}</div>` : ''}
       ${hero ? `<div class="section-h"><h2>More like ${esc(heroTitle(hero.name))}</h2></div><div class="hrow">${moreLike('movie', hero, 14).map((m) => poster('movie', m, ratingLine(m))).join('')}</div>` : ''}
       ${rc.length ? `<div class="section-h"><h2>${cw.length ? 'Earlier channels' : 'Recently watched channels'}</h2></div><div class="hrow">${rc.map((r) => `
@@ -1327,7 +1364,7 @@
       if (r && r.position > 0) buttons.push({ a: 'clear', ic: 'x', label: 'Clear progress' });
       main.innerHTML = `<div class="view scroll"><button class="icon-btn back" data-a="back" title="Back">${icon('back')}</button>
         ${heroHTML({ tall: true, kicker: M().categoryName(m) || 'Movie', title: m.name, rating: (d && d.rating) || m.rating, year: yearOf(m) || (d && d.year),
-          extra: [d && d.duration ? fmt.runtime(d.duration) : d && d.durationText, ext ? ext.toUpperCase() : ''], genres: genresOf(d && d.genre), tags: pos ? [`${fmt.dur(pos)} watched`] : [],
+          extra: [d && d.duration ? fmt.runtime(d.duration) : d && d.durationText, ext && !MOBILE ? ext.toUpperCase() : ''], genres: genresOf(d && d.genre), tags: pos ? [`${fmt.dur(pos)} watched`] : [],
           plot: d ? d.plot || (d.error ? 'More details aren\'t available right now.' : '') : 'Loading…', backdrop: d && d.backdrop, poster: (d && d.poster) || m.poster, buttons,
           after: (d && d.cast ? `<div class="credit"><b>Cast</b><span>${esc(d.cast)}</span></div>` : '') + (d && d.director ? `<div class="credit"><b>Director</b><span>${esc(d.director)}</span></div>` : '') })}
         ${likeRow('movie', moreLike('movie', m))}</div>`;
@@ -1480,13 +1517,13 @@
   }
   function renderMatches(main) {
     const M_ = S.matches;
-    main.innerHTML = `<div class="view"><div class="drag" style="height:44px"></div>
-      <div class="no-drag" style="padding:0 32px">
+    main.innerHTML = `<div class="view mf"><div class="drag" style="height:44px"></div>
+      <div class="no-drag mf-top" style="padding:0 32px">
         <div class="row" style="align-items:flex-end"><div><h1>Match Finder</h1><div class="muted" style="margin-top:4px">Type a club or competition to see every channel showing it — in any language.</div></div></div>
         <div class="searchbar">${icon('ball')}<input id="mq" placeholder="e.g. Barcelona, Arsenal, Champions League" value="${esc(M_.q)}" spellcheck="false">
           <button class="btn ghost small" id="msave" title="Save as one of your teams">${icon('star')} Save team</button></div>
         <div class="row" style="flex-wrap:wrap;gap:8px" id="mteams"></div>
-        <div class="row" style="margin:12px 0 4px;gap:14px">
+        <div class="row mf-tools" style="margin:12px 0 4px;gap:14px">
           <div class="seg">${[[1, 'Today'], [3, 'Next 3 days'], [8, 'Next 7 days']].map(([d, l]) => `<button data-days="${d}" class="${M_.days === d ? 'on' : ''}">${l}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" id="monly" ${M_.matchesOnly ? 'checked' : ''}>Matches only</label>
           <span class="spacer"></span><span class="muted tiny" id="mstatus"></span>
@@ -1551,7 +1588,7 @@
     let html = '', idx = 0;
     const evs = [];
     if (M_.guideEmpty || M_.error) html += `<div class="note-bar">${icon('info')}<span>Your provider's TV listings are empty right now, so these are channels named after the match or the club.</span></div>`;
-    const chipsFor = (i, streams, show) => `<div class="chips" style="padding-left:106px">${show.map((st) => {
+    const chipsFor = (i, streams, show) => `<div class="chips mf-chips" style="padding-left:106px">${show.map((st) => {
         const tag = langTag(st);
         return `<button class="btn ghost small" data-play="${i}:${st.id}" title="${esc(liveCatName(st))}">${tag ? `<span class="tag">${esc(tag)}</span>` : ''}${esc(st.name.replace(/^\s*[A-Z0-9]{2,5}\s*[:|-]\s*/, ''))}<span style="color:var(--accent)">${ficon('play')}</span></button>`;
       }).join('')}${streams.length > show.length ? `<button class="btn ghost small" data-more="${i}">+${streams.length - show.length} more</button>` : ''}</div>`;
@@ -1561,11 +1598,11 @@
         const streams = ev.streams, i = idx++;
         evs.push({ ev, streams });
         const show = M_.expanded[i] ? streams : streams.slice(0, 8);
-        html += `<div class="panel" style="margin-bottom:12px;display:flex;flex-direction:column;gap:10px">
-          <div class="row" style="align-items:flex-start">
-            <div style="width:96px;flex:none;white-space:nowrap"><div class="mono" style="font-size:1.2em;font-weight:700;color:var(--accent)">${esc(ev.start != null ? fmt.time(ev.start) : ev.timeLabel || '—')}</div><div class="muted tiny">${ev.start != null ? esc(whenLabel(ev).split(' ')[0]) : 'Kick-off'}</div></div>
-            <div style="flex:1;min-width:0"><h3 style="font-size:1.05em">${esc(ev.title)}</h3><div class="muted tiny" style="margin-top:4px">Found in channel names</div></div>
-            <div class="muted tiny" style="flex:none">${streams.length} channel${streams.length === 1 ? '' : 's'}</div></div>
+        html += `<div class="panel mf-ev" style="margin-bottom:12px;display:flex;flex-direction:column;gap:10px">
+          <div class="row mf-row" style="align-items:flex-start">
+            <div class="mf-time" style="width:96px;flex:none;white-space:nowrap"><div class="mono" style="font-size:1.2em;font-weight:700;color:var(--accent)">${esc(ev.start != null ? fmt.time(ev.start) : ev.timeLabel || '—')}</div><div class="muted tiny">${ev.start != null ? esc(whenLabel(ev).split(' ')[0]) : 'Kick-off'}</div></div>
+            <div class="mf-text" style="flex:1;min-width:0"><h3 style="font-size:1.05em">${esc(ev.title)}</h3><div class="muted tiny" style="margin-top:4px">Found in channel names</div></div>
+            <div class="muted tiny mf-count" style="flex:none">${streams.length} channel${streams.length === 1 ? '' : 's'}</div></div>
           ${chipsFor(i, streams, show)}</div>`;
       }
     }
@@ -1584,12 +1621,12 @@
         const liveNow = ev.start <= now && ev.stop > now;
         const ended = ev.stop <= now;
         const show = M_.expanded[i] ? streams : streams.slice(0, 8);
-        html += `<div class="panel" style="margin-bottom:12px;display:flex;flex-direction:column;gap:10px;${ended ? 'opacity:.6' : ''}">
-          <div class="row" style="align-items:flex-start">
-            <div style="width:96px;flex:none;white-space:nowrap"><div class="mono" style="font-size:1.2em;font-weight:700;color:var(--accent)">${fmt.time(ev.start)}</div><div class="muted tiny">${fmt.time(ev.stop)}</div></div>
-            <div style="flex:1;min-width:0"><div class="row" style="gap:8px">${liveNow ? '<span class="pill red">ON NOW</span>' : ended ? '<span class="pill warn">ENDED</span>' : ''}<h3 style="font-size:1.05em">${esc(ev.title)}</h3></div>
+        html += `<div class="panel mf-ev" style="margin-bottom:12px;display:flex;flex-direction:column;gap:10px;${ended ? 'opacity:.6' : ''}">
+          <div class="row mf-row" style="align-items:flex-start">
+            <div class="mf-time" style="width:96px;flex:none;white-space:nowrap"><div class="mono" style="font-size:1.2em;font-weight:700;color:var(--accent)">${fmt.time(ev.start)}</div><div class="muted tiny">${fmt.time(ev.stop)}</div></div>
+            <div class="mf-text" style="flex:1;min-width:0"><div class="row" style="gap:8px">${liveNow ? '<span class="pill red">ON NOW</span>' : ended ? '<span class="pill warn">ENDED</span>' : ''}<h3 style="font-size:1.05em">${esc(ev.title)}</h3></div>
               ${ev.desc ? `<div class="muted tiny" style="margin-top:4px">${esc(ev.desc)}</div>` : ''}</div>
-            <div class="muted tiny" style="flex:none">${streams.length} channel${streams.length === 1 ? '' : 's'}</div></div>
+            <div class="muted tiny mf-count" style="flex:none">${streams.length} channel${streams.length === 1 ? '' : 's'}</div></div>
           ${streams.length ? chipsFor(i, streams, show)
             : '<div class="muted tiny" style="padding-left:106px">Listed in the guide, but none of your channels are linked to it.</div>'}
         </div>`;
@@ -1719,6 +1756,7 @@
       <div class="content"><div class="drag" style="height:44px"></div><h1 style="font-size:1.6em">${esc(PANES.find((p) => p[0] === S.pane)[1])}</h1><div id="pane"></div></div></div></div>`;
     $('nav', main).onclick = (e) => { const b = e.target.closest('[data-pane]'); if (b) { S.pane = b.dataset.pane; renderMain(); } };
     const pane = $('#pane', main);
+    if (MOBILE) { const n = $('.settings nav', main), on = $('.nav-item.active', n); if (on) n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
     paintPane(pane);
     pane.addEventListener('change', (e) => {
       const t = e.target;
@@ -1769,10 +1807,10 @@
     switch (S.pane) {
       case 'account':
         html = card('Connection', srow('Server', S.info.connection ? S.info.connection.server : 'Not connected') + srow('Username', S.info.connection ? S.info.connection.username : '—')
-          + srow('Password', MOBILE ? 'Stored in your iPhone\'s Keychain' : 'Encrypted with your Mac\'s Keychain')
+          + srow('Password', MOBILE ? 'Kept in the Keychain on this device' : 'Encrypted with your Mac\'s Keychain')
           + `<div class="row"><button class="btn primary small" data-act="edit-conn">Edit or replace connection…</button><button class="btn ghost small" data-act="check">Check status</button><span class="spacer"></span><button class="btn ghost small danger" data-act="remove-conn">Remove connection…</button></div>`)
           + (S.accountWarning ? `<div class="banner error" style="margin-top:14px">${icon('warn')}<span class="grow">${esc(S.accountWarning)}</span></div>` : '')
-          + card('Subscription', a ? [srow('Status', null, `<span style="color:${a.status && a.status.toLowerCase() !== 'active' ? 'var(--warning)' : 'var(--accent)'}">${esc(a.status || 'Active')}</span>`),
+          + card('Subscription', a ? [srow('Status', null, `<span style="color:${a.status && a.status.toLowerCase() !== 'active' ? 'var(--warning)' : 'var(--success, #00E07E)'}">${esc(a.status || 'Active')}</span>`),
             a.expiresAt ? srow('Expires', null, fmt.date(a.expiresAt)) : '', a.maxConnections ? srow('Connections', null, `${a.activeConnections || 0} active of ${a.maxConnections}`) : '',
             a.isTrial ? srow('Trial account', null, icon('check')) : '', a.allowedFormats.length ? srow('Stream formats', null, esc(a.allowedFormats.join(', '))) : ''].join('') : '<div class="muted">No account information yet.</div>',
           'Shown only when your provider reports it.')
@@ -1804,7 +1842,7 @@
         break;
       }
       case 'appearance':
-        html = card('TV guide', srow('Layout', 'By category sorts channels into Entertainment, News, Sport and so on, then BBC, ITV, Sky…', select('guideLayout', s.guideLayout || 'genre', [['genre', 'By category (recommended)'], ['provider', 'Provider’s own groups']]))) + card('Theme', `<div class="seg">${THEMES.map(([id, l]) => `<button data-act="theme:${id}" class="${(s.theme || 'dark') === id ? 'on' : ''}">${l}</button>`).join('')}</div>`, 'Greyscale also shows artwork in black and white.')
+        html = card('TV guide', srow('Layout', 'By category sorts channels into Entertainment, News, Sport and so on, then by broadcaster.', select('guideLayout', s.guideLayout || 'genre', [['genre', 'By category (recommended)'], ['provider', 'Provider’s own groups']]))) + card('Theme', `<div class="seg">${THEMES.map(([id, l]) => `<button data-act="theme:${id}" class="${(s.theme || 'dark') === id ? 'on' : ''}">${l}</button>`).join('')}</div>`, 'Greyscale also shows artwork in black and white.')
           + (MOBILE ? '' : card('Screen size', `<div class="size-pick">${SIZES.map((x) => `<button data-act="size:${x.id}" class="${sizeOf(s.size).id === x.id ? 'on' : ''}"><span class="aa" style="font-size:${Math.round(26 * x.zoom)}px">Aa</span><b>${x.label}</b><small>${x.d}</small></button>`).join('')}</div>`, 'Shortcuts: ⌘+ bigger, ⌘− smaller, ⌘0 standard.'));
         break;
       case 'filtering': {
@@ -1814,14 +1852,14 @@
           + (smart
             ? `<div><div style="margin-bottom:8px">Accepted language / country codes</div>${chips('filter.languages', f.languages || C.DEFAULT_FILTER.languages, ['EN', 'ENG', 'UK', 'US', 'CA', 'AU', 'IE', 'NZ'])}</div>
                <div class="muted tiny">Reads labels such as “EN - Title”, “UK| News”, “ENGLISH SERIES”, and hides labels such as “DE -”, “FR|”, “TURKISH …”, “NORDIC …” or non-Latin script.</div>`
-              + check('filter.showUnlabelled', 'Show categories with no language label', 'e.g. “NETFLIX MOVIES”, “DISNEY+ SERIES”, “HBO MAX SERIES” — usually English with subtitles', f.showUnlabelled !== false)
+              + check('filter.showUnlabelled', 'Show categories with no language label', 'e.g. “NEW FILMS” or “BOX SETS”. These are usually in English.', f.showUnlabelled !== false)
             : `<div><div style="margin-bottom:8px">Show items whose name contains</div>${chips('filter.include', f.include, ['ALL', 'ENG', 'EN', 'ENGLISH', 'UK', 'US'])}</div>`
               + srow('Matching', null, select('filter.matchMode', f.matchMode, [['contains', 'Name contains keyword'], ['wholeWord', 'Keyword is a separate word or tag']]))
               + check('filter.inheritFromCategory', 'Also show items in categories that carry a marker', 'e.g. “Inception” inside the “ENG | Movies” category', f.inheritFromCategory))
           + check('filter.alwaysShowSports', 'Always show sports channels in Live TV, in any language', 'So you never miss a match that\'s only on a foreign channel', f.alwaysShowSports !== false)
           + `<div class="row"><span>Apply to</span>${[['live', 'Live TV'], ['movie', 'Movies'], ['series', 'TV Series']].map(([k, l]) => `<label class="check"><input type="checkbox" data-applies="${k}" ${f.appliesTo.includes(k) ? 'checked' : ''}>${l}</label>`).join('')}</div>`,
-          'Tip: press and hold (or right-click) any category in Live TV, Movies or Series to hide it or always show it. Nothing is deleted — hidden items can be reviewed and restored at any time.')
-          + card('Exclusions', `<div><div style="margin-bottom:8px">Always hide items or categories containing</div>${chips('filter.exclude', f.exclude, ['XXX', 'ADULT', '4K', 'PPV'])}</div>`)
+          `Tip: press and hold${MOBILE ? '' : ' (or right-click)'} any category in Live TV, Movies or Series to hide it or always show it. Nothing is deleted, and you can bring hidden items back at any time.`)
+          + card('Exclusions', `<div><div style="margin-bottom:8px">Always hide items or categories containing</div>${chips('filter.exclude', f.exclude, MOBILE ? ['ADULT', '4K', 'PPV'] : ['XXX', 'ADULT', '4K', 'PPV'])}</div>`)
           + card('Review hidden content', [['live', 'Live channels', 'live'], ['movie', 'Movies', 'movies'], ['series', 'Series', 'series']].map(([k, l, sec]) => srow(l, `${fmt.n(S.sections[k].hiddenCount)} hidden`, `<button class="btn ghost small" data-act="review" data-kind="${k}" data-sec="${sec}">Review</button>`)).join('')
             + srow('Manual corrections', `${Object.keys(S.lib.overrides).length} items or categories always shown or hidden by you`, `<button class="btn ghost small" data-act="reset-overrides" ${Object.keys(S.lib.overrides).length ? '' : 'disabled'}>Reset all</button>`)
             + '<div><button class="btn ghost small" data-act="reset-filter">Restore default filter</button></div>');
@@ -1829,24 +1867,24 @@
       }
       case 'playback':
         html = card('Series', check('autoplayNext', 'Automatically play the next episode', null, s.autoplayNext)
-          + srow('Countdown before next episode', null, select('autoplayCountdown', s.autoplayCountdown, [[5, '5 seconds'], [10, '10 seconds'], [15, '15 seconds'], [30, '30 seconds']]).replace('<select', '<select data-num')))
-          + card('Live TV', srow('Live stream format', 'If a stream fails, the other format is tried automatically.', select('liveFormat', s.liveFormat, [['ts', 'MPEG-TS (.ts) – most compatible'], ['m3u8', 'HLS (.m3u8)']]))
+          + (MOBILE ? '' : srow('Countdown before next episode', null, select('autoplayCountdown', s.autoplayCountdown, [[5, '5 seconds'], [10, '10 seconds'], [15, '15 seconds'], [30, '30 seconds']]).replace('<select', '<select data-num'))))
+          + (MOBILE ? '' : card('Live TV', srow('Live stream format', 'If a stream fails, the other format is tried automatically.', select('liveFormat', s.liveFormat, [['ts', 'MPEG-TS (.ts) – most compatible'], ['m3u8', 'HLS (.m3u8)']]))
             + (a && a.allowedFormats.length ? `<div class="muted tiny">Your provider allows: ${esc(a.allowedFormats.join(', '))}</div>` : ''))
           + card('Display', srow('Default aspect ratio', null, select('defaultAspect', s.defaultAspect, [['auto', 'Auto'], ['16:9', '16:9'], ['4:3', '4:3'], ['fit', 'Fit'], ['fill', 'Fill']]))
-            + check('openFullscreen', 'Open the player in full screen', null, s.openFullscreen))
+            + check('openFullscreen', 'Open the player in full screen', null, s.openFullscreen)))
           + card('Buffering', srow('Buffering protection', (BUFFERS.find((b) => b[0] === s.buffer) || BUFFERS[1])[2], select('buffer', s.buffer || 'balanced', BUFFERS.map((b) => [b[0], b[1]])))
             + srow('Test connection speed', S.speed ? S.speed.d : 'Checks how fast this Mac can download from your provider (about 10 seconds).', `<span class="row" style="gap:10px">${S.speed ? `<b class="mono">${esc(S.speed.v)}</b>` : ''}<button class="btn ghost small" data-act="speed" ${S.speedBusy ? 'disabled' : ''}>${S.speedBusy ? 'Testing…' : 'Run test'}</button></span>`),
             'If a live channel keeps stalling, the player switches it to a steadier stream format by itself.')
-          + card('Keyboard shortcuts', [['Space', 'Play / pause'], ['← / →', 'Back 10 s / forward 30 s'], ['↑ / ↓  or ⌘↑ / ⌘↓', 'Channel up / down (live)'], ['⌘L', 'Previous channel'], ['⇧⌘N', 'Next episode'],
+          + (MOBILE ? '' : card('Keyboard shortcuts', [['Space', 'Play / pause'], ['← / →', 'Back 10 s / forward 30 s'], ['↑ / ↓  or ⌘↑ / ⌘↓', 'Channel up / down (live)'], ['⌘L', 'Previous channel'], ['⇧⌘N', 'Next episode'],
             ['A or ⌥⌘A', 'Cycle aspect ratio'], ['⌘D', 'Favourite'], ['F or double-click', 'Full screen'], ['M', 'Mute'], ['Esc', 'Exit full screen / close player'], ['⌘1–6', 'Switch section (⌘5 Match Finder)'], ['⌘F', 'Search'], ['⌘R', 'Refresh library']]
-            .map(([k, l]) => `<div class="row"><kbd style="width:170px">${k}</kbd><span>${l}</span></div>`).join(''));
+            .map(([k, l]) => `<div class="row"><kbd style="width:170px">${k}</kbd><span>${l}</span></div>`).join('')));
         break;
       case 'subtitles': {
         const langs = [['', 'Off / provider default'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'], ['ar', 'Arabic'], ['tr', 'Turkish'], ['pl', 'Polish'], ['nl', 'Dutch'], ['hi', 'Hindi']];
-        html = card('Audio', srow('Preferred audio language', null, select('audioLang', s.audioLang, langs)), 'Applied when a stream exposes more than one audio track.')
-          + card('Subtitles', srow('Preferred subtitles', null, select('subtitleLang', s.subtitleLang, langs))
+        html = card('Audio', srow('Preferred audio language', null, select('audioLang', s.audioLang, langs)), 'Used when a film or channel has more than one language.')
+          + (MOBILE ? card('Subtitles', '<div class="muted">Pick subtitles with the speech bubble button while you\'re watching.</div>', 'They\'re there when the film or channel has them.') : card('Subtitles', srow('Preferred subtitles', null, select('subtitleLang', s.subtitleLang, langs))
             + srow('Size', null, select('subtitleSize', s.subtitleSize, [[75, 'Small'], [100, 'Medium'], [130, 'Large'], [165, 'Extra large']]).replace('<select', '<select data-num')),
-          'Subtitles are available only when the stream contains them (common for HLS and MP4, rare for live TV).');
+          'Subtitles are available only when the stream contains them (common for HLS and MP4, rare for live TV).'));
         break;
       }
       case 'epg':
@@ -1858,7 +1896,7 @@
       case 'favourites':
         html = card('Favourites', [['live', 'Channels'], ['movie', 'Movies'], ['series', 'Series']].map(([k, l]) => srow(l, `${C.Library.favourites(S.lib, k).length} saved`, `<button class="btn ghost small" data-act="clear-fav" data-kind="${k}">Clear</button>`)).join('')
           + '<div><button class="btn ghost small" data-act="goto-fav">Manage favourites…</button></div>')
-          + card('Viewing history', srow('Watched items', `${S.lib.history.length} entries`, '<button class="btn ghost small" data-act="clear-history">Clear history</button>'), 'History and resume positions are stored only on this Mac.');
+          + card('Viewing history', srow('Watched items', `${S.lib.history.length} entries`, '<button class="btn ghost small" data-act="clear-history">Clear history</button>'), 'History and resume points stay on this Mac unless you turn on sync.');
         break;
       case 'parental':
         html = card('PIN', s.pinHash
@@ -1880,7 +1918,9 @@
       }
       case 'application': {
         const sz = await N.sizes();
-        html = card('About', srow('Version', null, `${esc(S.info.version)}${MOBILE ? '' : ` (Electron ${esc(S.info.electron)})`}`) + '<div class="muted tiny">' + APP + ' is a neutral media player. It does not supply channels, playlists or streams.</div>')
+        html = (N.updateCheck ? updateCard() : '') + card('About', srow('Version', null, `${esc(S.info.version)}${MOBILE ? '' : ` (Electron ${esc(S.info.electron)})`}`) + '<div class="muted tiny">' + APP + ' is a neutral media player. It does not supply channels, playlists or streams.</div>')
+          + (MOBILE && N.links ? card('Help and privacy', srow('Help and support', 'Common questions, and how to get in touch.', `<a class="btn ghost small" href="${esc(N.links.support)}">Open</a>`)
+            + srow('Privacy policy', 'What stays on your device and what sync stores.', `<a class="btn ghost small" href="${esc(N.links.privacy)}">Open</a>`)) : '')
           + card('Storage', srow('Artwork & media cache', fmt.bytes(sz.cache), '<button class="btn ghost small" data-act="clear-cache">Clear cache</button>')
             + srow('Library data', fmt.bytes(sz.data), MOBILE ? '' : '<button class="btn ghost small" data-act="reveal">Show in Finder</button>'))
           + card('Diagnostics', srow('Copy diagnostic report', 'Useful when reporting a playback or sync problem.', '<button class="btn ghost small" data-act="diag">Copy</button>'), 'Diagnostics never include your password or full stream URLs.');
@@ -1962,6 +2002,8 @@
       }
       case 'sync-off': S.sync2 = { space: null, last: 0 }; S.pairCode = null; await N.write('sync', S.sync2); toast(devText('Sync turned off on this Mac')); paintPane(pane); break;
       case 'speed': runSpeedTest(pane); break;
+      case 'update-check': checkUpdate(true); break;
+      case 'update-install': installUpdate(); break;
       case 'srv-add': {
         const v = ($('#srvnew') || {}).value; if (!v || !v.trim()) return;
         S.srvMsg = 'Checking ' + v.trim() + '…'; el.disabled = true;
@@ -2096,7 +2138,8 @@
     const u = await N.urls(urlReq);
     if (!u) return;
     const rec = C.Library.record(S.lib, 'movie', m.id);
-    if (!rec) { C.Library.upsert(S.lib, { kind: 'movie', id: m.id, name: m.name, artwork: m.poster, ext: ext || m.ext, position: 0, duration: 0 }); saveLib(); }
+    const wide = (S.movieCache[m.id] || {}).backdrop;
+    if (!rec || (wide && !rec.wide)) { C.Library.upsert(S.lib, Object.assign({ position: 0, duration: 0 }, rec || {}, { kind: 'movie', id: m.id, name: m.name, artwork: m.poster, wide: wide || undefined, ext: ext || m.ext })); saveLib(); }
     openPlayer({ kind: 'movie', urlReq, movie: m, url: u.primary, live: false, title: m.name, subtitle: M().categoryName(m), artwork: m.poster, startAt: resume ? C.resumePosition(rec) || 0 : 0 });
   }
   async function playEpisode(ep, s, resume = true) {
@@ -2546,6 +2589,7 @@
   function onMenu(cmd, arg) {
     if (cmd === 'section') { if (arg === 'search') S.search.q = S.search.q || ''; go(arg); }
     else if (cmd === 'refresh') refresh();
+    else if (cmd === 'update') checkUpdate(true);
     else if (cmd === 'fullscreen') { PL.fs = !!arg; $('#player').classList.toggle('fs', PL.fs); if (S.player) applyAspect(); }
     else if (cmd === 'quitting') saveProgress(true);
     else if (cmd === 'size') stepSize(arg);

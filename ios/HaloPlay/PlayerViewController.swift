@@ -21,6 +21,11 @@ final class PlayerViewController: UIViewController {
     private var fill = false
     private var ticker: Timer?
     private var hideTimer: Timer?
+    #if DEBUG
+    private let keepControls = ProcessInfo.processInfo.arguments.contains("-shot") // App Store pictures show the buttons
+    #else
+    private let keepControls = false
+    #endif
     private var closed = false
     // Screen Mirroring: formats VLC plays are shown full screen on the TV, with the controls staying on the phone.
     private var tvWindow: UIWindow?
@@ -311,7 +316,7 @@ final class PlayerViewController: UIViewController {
         UIView.animate(withDuration: 0.2) { self.controls.alpha = 1 }
         scheduleHide()
     }
-    private func hideControls() { if state == .playing { UIView.animate(withDuration: 0.25) { self.controls.alpha = 0 } } }
+    private func hideControls() { if state == .playing, !keepControls { UIView.animate(withDuration: 0.25) { self.controls.alpha = 0 } } }
     private func scheduleHide() {
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in if self?.scrubbing == false { self?.hideControls() } }
