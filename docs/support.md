@@ -1,6 +1,6 @@
 # Halo Play support
 
-Halo Play for iPhone and iPad plays live TV, films and series from a TV service you already have. It works with services that use Xtream Codes. It doesn't include or sell any channels or content.
+Halo Play for iPhone, iPad, Android, Mac and Windows plays live TV, films and series from a TV service you already have. It works with services that use Xtream Codes. It doesn't include or sell any channels or content.
 
 ## Get help
 
@@ -8,7 +8,7 @@ Halo Play for iPhone and iPad plays live TV, films and series from a TV service 
 
 **Support requests are public.** Never include your username, password, server address or a stream link.
 
-Please tell us your device, your iOS version, your Halo Play version (**Settings > Application**) and what went wrong.
+Please tell us your device, its software version, your Halo Play version (**Settings > Application**) and what went wrong.
 
 ## Common questions
 
@@ -16,7 +16,7 @@ Please tell us your device, your iOS version, your Halo Play version (**Settings
 The server URL, username and password from your TV provider.
 
 **I don't have a provider. Can I try the app?**
-Yes. Tap **Try the demo** on the first screen. It has made-up channels and openly licensed short films, and needs no login.
+Yes, on a phone or tablet. Tap **Try the demo** on the first screen. It has made-up channels and openly licensed short films, and needs no login.
 
 **I can't sign in.**
 Check the server URL, including any port number such as `:8080`. If it still fails, ask your provider whether your account is active.
@@ -28,7 +28,16 @@ The app tries other copies of the channel by itself. If none work, your provider
 Guide information comes from your provider, and some don't supply it.
 
 **How do I watch on my TV?**
-Tap the AirPlay button in the player. If you see a TV button instead, that video needs Screen Mirroring from Control Centre.
+Tap the AirPlay or TV button in the player and follow the steps it shows.
+
+**Windows says it protected my PC.**
+Windows shows that for new apps it doesn't know yet. Press **More info**, then **Run anyway**.
+
+**My Android phone won't let me install it.**
+The first time, allow installs from your browser when your phone asks. On a Samsung, you may need to switch off **Auto Blocker** in **Settings > Security and privacy**.
+
+**How do I update?**
+The app tells you when there's a new version. You can also check in **Settings > Application**. On iPhone and iPad, updates come through Apple.
 
 **How do I remove my login?**
 Go to **Settings > Account > Remove connection**.
