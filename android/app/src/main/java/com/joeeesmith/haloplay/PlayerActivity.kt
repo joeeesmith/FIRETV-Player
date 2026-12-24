@@ -318,7 +318,7 @@ class PlayerActivity : Activity() {
         note = text(15f, bold = true).apply { gravity = Gravity.CENTER; background = pill(Color.argb(153, 0, 0, 0), 12); setPadding(dp(16), dp(10), dp(16), dp(10)); maxWidth = dp(460) }
         root.addView(note, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = dp(100) })
         retry = text(15f, bold = true).apply { text = "Try again"; gravity = Gravity.CENTER; background = pill(RED, 22); setPadding(dp(22), 0, dp(22), 0)
-            setOnClickListener { show(false); note.show(false); triedOther = false; triedFallback = false; load(item.optString("url"), progress[id]?.first ?: 0.0) } }
+            setOnClickListener { show(false); note.show(false); triedOther = false; triedFallback = false; load(item.optString("url"), progress[this@PlayerActivity.id]?.first ?: 0.0) } }
         root.addView(retry, FrameLayout.LayoutParams(-2, dp(44), Gravity.CENTER).apply { topMargin = dp(190) })
 
         skipCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = pill(Color.argb(235, 8, 24, 42), 16); setPadding(dp(16), dp(14), dp(16), dp(14)) }
