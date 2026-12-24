@@ -1,0 +1,51 @@
+{
+  "name": "halo-play-windows",
+  "productName": "Halo Play",
+  "version": "1.8.0",
+  "description": "A premium player for Xtream Codes-compatible IPTV services. Player only, no content included.",
+  "main": "main/boot.js",
+  "author": "Halo Play",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/core.test.js",
+    "sync": "node sync-from-mac.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "37.10.3",
+    "electron-builder": "^26.0.12",
+    "@electron/asar": "^3.4.1"
+  },
+  "build": {
+    "appId": "com.joeeesmith.haloplay.windows",
+    "productName": "Halo Play",
+    "copyright": "Halo Play is a media player only. No content included.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main/**",
+      "core/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Halo-Play-Windows-Setup.exe",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Halo Play",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

@@ -1,0 +1,83 @@
+name: Build Windows app
+
+# Builds the Halo Play installer for Windows, installs it on a clean PC, signs in to a made-up provider, plays a film and
+# a channel, and only then publishes it. Separate from the Mac and iPhone builds.
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Build the installer
+        working-directory: windows
+        run: |
+          npm ci && npm test && npm run dist
+          ls -lh dist/*.exe
+
+      - name: Install it
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath windows/dist/Halo-Play-Windows-Setup.exe -ArgumentList '/S'
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Halo Play.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'The app was not installed' }
+          "APP_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          "Installed: $($exe.FullName)  $($exe.VersionInfo.ProductName) $($exe.VersionInfo.ProductVersion)"
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Halo Play*' | ForEach-Object { "Start menu: $($_.Name)" }
+
+      - name: Use it
+        shell: pwsh
+        run: |
+          Start-Process node -ArgumentList 'tools/fake-provider/server.js' -RedirectStandardOutput provider.log
+          foreach ($step in 'first', 'again') {
+            Start-Process -FilePath $env:APP_EXE -ArgumentList '--remote-debugging-port=9222'
+            node windows/test/drive.js $step
+            $ok = $LASTEXITCODE
+            if ($step -eq 'first') {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$pwd\shot-desktop.png")
+            }
+            Get-Process 'Halo Play' -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+            Start-Sleep 3; Get-Process 'Halo Play' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+            if ($ok -ne 0) { exit 1 }
+          }
+
+      - name: Save the pictures to the win-shots branch
+        if: always()
+        run: |
+          mkdir -p s && cp shot-*.png s/ 2>/dev/null || exit 0
+          cd s && git init -q && git checkout -q -b win-shots && git add -A && git -c user.email=ci@haloplay.local -c user.name=CI commit -qm "Windows build ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" win-shots
+
+      - name: Publish
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        run: |
+          V=$(node -p "require('./windows/package.json').version")
+          # One release that always holds the newest installer, so the website link never changes.
+          # Never "latest": the Firestick download code follows the latest release.
+          NOTES="Halo Play $V for Windows 10 and 11. Run the installer. If Windows says it protected your PC, choose More info, then Run anyway."
+          gh release view windows >/dev/null 2>&1 || gh release create windows --latest=false --target "$GITHUB_SHA" --title "Halo Play for Windows" --notes "$NOTES"
+          gh release edit windows --latest=false --title "Halo Play for Windows $V" --notes "$NOTES"
+          gh release upload windows windows/dist/Halo-Play-Windows-Setup.exe --clobber
+          # What the app's own "Check for updates" reads.
+          cd windows && node build/publish-update.js upd "Fixes and improvements." && cd upd
+          git init -q && git checkout -q -b windows-updates && git add -A && git -c user.email=ci@haloplay.local -c user.name=CI commit -qm "Windows $V"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" windows-updates

@@ -7,3 +7,6 @@ local.properties
 *.b64
 .idea/
 out/
+!windows/build/
+node_modules/
+dist/

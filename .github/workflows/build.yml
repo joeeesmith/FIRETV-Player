@@ -3,7 +3,7 @@ name: Build Fire TV app
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'ios/**', 'mac/**', 'firebase/**', '.github/workflows/**']
+    paths-ignore: ['docs/**', 'ios/**', 'mac/**', 'firebase/**', 'windows/**', 'android/**', 'tools/**', '**.md', '.gitignore', '.github/workflows/**']
   workflow_dispatch:
 
 permissions:
