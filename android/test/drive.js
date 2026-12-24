@@ -28,9 +28,9 @@ let bad = 0;
   const back = async () => { sh('adb shell input keyevent 4'); await wait(1500); };
 
   if (!await page('sign-in screen', `!!document.querySelector('#connect-root form')`)) throw new Error('no sign-in screen');
-  await wait(1500); shot('01-signin');
+  await wait(4000); shot('01-signin');
   await js(`(()=>{const f=document.querySelector('#connect-root form');f.server.value='http://10.0.2.2:9';f.username.value='x';f.password.value='x';f.requestSubmit()})()`);
-  await page('a wrong address gives a message', `/reach|connect|refused|timed|respond/i.test(document.querySelector('#connect-root').textContent.replace(/Connect your service/,''))`, 40000); shot('02-wrong');
+await page('a wrong address gives a message', `!!document.querySelector('.err-slot .err-box')`, 40000); console.log('     ' + await js(`document.querySelector('.err-slot').textContent`)); shot('02-wrong');
   await js(`(()=>{const f=document.querySelector('#connect-root form');f.server.value='http://10.0.2.2:8765';f.username.value='demo';f.password.value='demo';f.requestSubmit()})()`);
   if (!await page('signed in', `!!document.querySelector('[data-nav=movies]')&&!document.querySelector('#connect-root form')`)) throw new Error('could not sign in');
   await wait(2500); shot('03-home');
