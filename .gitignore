@@ -4,6 +4,7 @@ app/build/
 local.properties
 *.jks
 *.keystore
+__pycache__/
 *.b64
 .idea/
 out/

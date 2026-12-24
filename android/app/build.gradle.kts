@@ -7,7 +7,7 @@ val number = (System.getenv("VERSION_CODE") ?: "1").toInt()
 
 android {
     namespace = "com.joeeesmith.haloplay"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.joeeesmith.haloplay"
