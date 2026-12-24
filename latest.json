@@ -1,0 +1,7 @@
+{
+  "version": "1.8.0",
+  "file": "halo-play-windows-1.8.0.asar",
+  "sha256": "ba731c6b2391fbafa861ce6755e15ea8e94859fddd34cece5ee77d2a705b6a5b",
+  "electron": 37,
+  "notes": "Fixes and improvements."
+}
