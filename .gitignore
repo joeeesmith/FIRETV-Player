@@ -10,3 +10,5 @@ out/
 !windows/build/
 node_modules/
 dist/
+android/.gradle/
+android/app/build/

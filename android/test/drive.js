@@ -1,0 +1,67 @@
+'use strict';
+// Uses the app in an emulator the way a person would, against the made-up provider in tools/fake-provider.
+const { execSync } = require('child_process'), fs = require('fs');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), sh = (c) => execSync(c, { encoding: 'utf8', maxBuffer: 64e6 }), ID = 'com.joeeesmith.haloplay';
+const shot = (n) => { fs.mkdirSync('shots', { recursive: true }); execSync(`adb exec-out screencap -p > shots/${n}.png`); };
+const log = () => sh('adb logcat -d -s HaloPlay:I AndroidRuntime:E');
+async function connect() {
+  for (let i = 0; i < 60; i++, await wait(1000)) {
+    try {
+      const pid = sh(`adb shell pidof ${ID}`).trim(); if (!pid) continue;
+      sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
+      const page = (await (await fetch('http://127.0.0.1:9333/json')).json()).find((t) => t.type === 'page'); if (!page) continue;
+      const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, x) => { ws.onopen = r; ws.onerror = x; }); let id = 0; const jobs = {};
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); if (jobs[d.id]) jobs[d.id](d.result); };
+      return async (expression) => { const r = await new Promise((f) => { const n = ++id; jobs[n] = f; ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); }); if (r.exceptionDetails) throw new Error(expression.slice(0, 80) + ': ' + JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
+    } catch (e) { /* still starting */ }
+  }
+  throw new Error('The app never opened');
+}
+let bad = 0;
+(async () => {
+  const start = async (extra = '') => { sh(`adb shell am force-stop ${ID}`); sh(`adb shell am start -n ${ID}/.MainActivity ${extra}`); return connect(); };
+  let js = await start();
+  const until = async (what, f, ms = 30000) => { for (const t = Date.now(); Date.now() - t < ms; await wait(400)) if (await f()) { console.log('ok   ' + what); return true; } console.log('FAIL ' + what); shot('failed-' + what.replace(/\W+/g, '-')); bad++; return false; };
+  const page = (what, ex, ms) => until(what, () => js(ex), ms);
+  const named = (q, t) => js(`[...document.querySelectorAll(${JSON.stringify(q)})].find(e=>e.textContent.includes(${JSON.stringify(t)})).click()`);
+  const plays = async (what, re, ms = 45000) => { const r = await until(what, () => re.test(log()), ms); await wait(2500); return r; };
+  const back = async () => { sh('adb shell input keyevent 4'); await wait(1500); };
+
+  if (!await page('sign-in screen', `!!document.querySelector('#connect-root form')`)) throw new Error('no sign-in screen');
+  await wait(1500); shot('01-signin');
+  await js(`(()=>{const f=document.querySelector('#connect-root form');f.server.value='http://10.0.2.2:9';f.username.value='x';f.password.value='x';f.requestSubmit()})()`);
+  await page('a wrong address gives a message', `/reach|connect|refused|timed|respond/i.test(document.querySelector('#connect-root').textContent.replace(/Connect your service/,''))`, 40000); shot('02-wrong');
+  await js(`(()=>{const f=document.querySelector('#connect-root form');f.server.value='http://10.0.2.2:8765';f.username.value='demo';f.password.value='demo';f.requestSubmit()})()`);
+  if (!await page('signed in', `!!document.querySelector('[data-nav=movies]')&&!document.querySelector('#connect-root form')`)) throw new Error('could not sign in');
+  await wait(2500); shot('03-home');
+
+  await js(`document.querySelector('[data-nav=movies]').click()`); await page('films listed', `!!document.querySelector('.vbox .card')`); await wait(800); shot('04-films');
+  await named('.vbox .card', 'MP4'); await page('film page', `!!document.querySelector('.rb.play')`); await wait(800); shot('05-film');
+  sh('adb logcat -c'); await js(`document.querySelector('.rb.play').click()`);
+  await plays('film plays (MP4)', /PLAYER playing exo .*mp4/); shot('06-playing'); await wait(3500); await back();
+  await until('Back closes the player', () => /PLAYER closed/.test(log()));
+  await page('how far you got is saved', `native.read('library').then(l=>l.history.some(h=>h.id==='101'&&h.position>2))`);
+  sh('adb shell input keyevent 4'); await page('Back leaves the film page', `!document.querySelector('.rb.play')`);
+
+  await named('.vbox .card', 'MKV'); await page('second film page', `!!document.querySelector('.rb.play')`);
+  sh('adb logcat -c'); await js(`document.querySelector('.rb.play').click()`);
+  await plays('film plays (MKV, Dolby sound)', /PLAYER playing (exo|vlc) .*mkv/); console.log('     ' + (log().match(/PLAYER playing.*/g) || []).join(' | ')); shot('07-mkv'); await back();
+
+  await js(`document.querySelector('[data-nav=live]').click()`); await page('channel groups listed', `!!document.querySelector('.cat')`); await wait(800); shot('08-guide');
+  await js(`(()=>{const g=document.querySelector('[data-grp=sports]')||document.querySelector('.cat');g.click()})()`); await wait(700);
+  await js(`(()=>{const g=document.querySelector('[data-cat]:not([data-cat=all])');if(!document.querySelector('.ch')||!document.querySelector('.ch').getClientRects().length)g.click()})()`); await wait(1000); shot('09-channels');
+  sh('adb logcat -c'); await js(`document.querySelector('.ch').click()`);
+  await plays('channel plays (switches to the format that works)', /PLAYER playing exo .*\.ts/); shot('10-live');
+  sh('adb shell input tap 600 300'); await wait(5500); shot('11-live-clean');
+  await until('reconnects when the channel drops', () => /PLAYER load[\s\S]*PLAYER playing[\s\S]*PLAYER load[\s\S]*PLAYER playing/.test(log().replace(/failed/g, '')), 40000); await back();
+
+  sh('adb logcat -c'); // VLC on its own, for formats Android can't open
+  js(`native.nativePlay({kind:'movie',live:false,items:[{id:'1',title:'Old film',subtitle:'AVI',url:'http://10.0.2.2:8765/movie/old.avi',startAt:0}]})`);
+  await plays('VLC plays the odd formats', /PLAYER playing vlc .*avi/); shot('12-vlc'); await back();
+
+  await js(`document.querySelector('[data-more]').click()`); await wait(700); shot('13-more'); sh('adb shell input keyevent 4'); await page('Back closes the menu', `!document.querySelector('#modal-root').firstElementChild`);
+  console.log('update check: ' + JSON.stringify(await js('native.updateCheck()')));
+  js = await start(); await page('still signed in after a restart', `!!document.querySelector('[data-nav=movies]')&&!document.querySelector('#connect-root form')`);
+  const crash = /FATAL EXCEPTION[\s\S]{0,900}/.exec(log()); if (crash) { bad++; console.log('FAIL crashed: ' + crash[0]); }
+  console.log(bad ? bad + ' FAILED' : 'ALL GOOD'); process.exit(bad ? 1 : 0);
+})().catch((e) => { console.log('FAIL ' + e.message); try { shot('error'); console.log(log().slice(-4000)); } catch (x) { /* no device */ } process.exit(1); });

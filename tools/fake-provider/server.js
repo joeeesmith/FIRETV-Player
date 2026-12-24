@@ -28,6 +28,7 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/poster.jpg') return file(req, res, 'poster.jpg', 'image/jpeg');
   if (/\.mkv$/.test(u.pathname)) return file(req, res, 'film-ac3.mkv', 'video/x-matroska');
+  if (/\.avi$/.test(u.pathname)) return file(req, res, 'film.avi', 'video/x-msvideo');
   if (/\.mp4$/.test(u.pathname)) return file(req, res, 'film.mp4', 'video/mp4');
   if (/\.ts$/.test(u.pathname)) return file(req, res, 'live.ts', 'video/mp2t');
   res.writeHead(404); res.end();
