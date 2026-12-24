@@ -45,7 +45,7 @@ swap('  // ── Development builds only:', `  // ── The phone's Back butto
   window.__back = () => {
     const q = (x) => document.querySelector(x), seen = (e) => !!e && e.getClientRects().length > 0;
     if (q('.ctx-bg')) { q('.ctx-bg').click(); return 'ok'; }
-    if (q('#modal-root').firstElementChild) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'ok'; }
+    if (q('#modal-root').firstElementChild) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 'ok'; }
     const who = q('.who'); if (who) { const c = [...who.querySelectorAll('button')].find((b) => /^\\s*(close|done|cancel)\\s*$/i.test(b.textContent)); if (c) { c.click(); return 'ok'; } return 'exit'; }
     if (q('#connect-root').firstElementChild) return 'exit';
     const up = [...document.querySelectorAll('#main .back, #main .mback')].find(seen); if (up) { up.click(); return 'ok'; }

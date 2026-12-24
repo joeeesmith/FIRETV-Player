@@ -250,7 +250,7 @@ class PlayerActivity : Activity() {
     private fun text(size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD }
     private fun button(icon: Int, label: String, size: Int, bg: Int, tap: () -> Unit) = ImageButton(this).apply {
         setImageResource(icon); background = pill(bg, size / 2); contentDescription = label; scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-        val p = dp(size / 4); setPadding(p, p, p, p); setOnClickListener { tap() }
+        val p = dp(if (size == 58) 11 else size / 4); setPadding(p, p, p, p); setOnClickListener { tap() }
     }
     private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
     private fun LinearLayout.put(v: View, w: Int, h: Int, weight: Float = 0f, start: Int = 0) = addView(v, LinearLayout.LayoutParams(w, h, weight).apply { marginStart = dp(start) })
