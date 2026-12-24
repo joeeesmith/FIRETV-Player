@@ -23,7 +23,7 @@ http.createServer((req, res) => {
     const a = u.searchParams.get('action'), ok = u.searchParams.get('username') === 'demo' && u.searchParams.get('password') === 'demo';
     const id = u.searchParams.get('vod_id'), film = movies.find((x) => String(x.stream_id) === id) || movies[0];
     const body = !a ? { user_info: { auth: ok ? 1 : 0, username: 'demo', status: 'Active', exp_date: s(now + 200 * 24 * H), active_cons: '0', max_connections: '2', allowed_output_formats: ['m3u8', 'ts'] }, server_info: { timezone: 'Europe/London', timestamp_now: +s(now) } }
-      : a === 'get_vod_info' ? { info: { plot: 'A test card, some beeps and a counter.', genre: 'Test', duration_secs: 20 }, movie_data: { container_extension: film.container_extension } } : answers[a] || [];
+      : a === 'get_vod_info' ? { info: { plot: 'A test card, some beeps and a counter.', genre: 'Test', duration_secs: 90 }, movie_data: { container_extension: film.container_extension } } : answers[a] || [];
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(body));
   }
   if (u.pathname === '/poster.jpg') return file(req, res, 'poster.jpg', 'image/jpeg');

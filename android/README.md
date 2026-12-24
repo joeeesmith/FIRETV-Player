@@ -9,3 +9,4 @@ only the wording and how the page talks to the phone. The Kotlin side matches th
 
 GitHub Actions (`.github/workflows/android.yml`) builds it, uses it in an emulator and publishes it.
 This is separate from `../app`, which is the Firestick app.
+
