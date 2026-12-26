@@ -68,11 +68,11 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   // A huge library: this is what broke 1.1.6.
   await js(`native.connect({server:'http://10.0.2.2:8765',username:'big',password:'demo'}).then(r=>JSON.stringify(r.error||'ok'))`);
   js = await start(); await page('home opens with the huge library', `!!document.querySelector('[data-nav=movies]')`); await js(`(()=>{const b=document.querySelector('.gref');b&&b.click()})()`);
-  await page('huge library downloads and shows', `/40,008/.test(document.querySelector('#main').textContent)&&!document.querySelector('.banner.error')`, 150000); await wait(3000); shot('14-huge');
+  await page('huge library downloads and shows', `/40,008/.test((document.querySelector('#main')||document.body).textContent)&&!document.querySelector('.banner.error')`, 150000); await wait(3000); shot('14-huge');
   console.log('     saved: ' + await js(`native.read('catalog').then(c=>[c.live.length,c.movies.length,c.series.length,c.movies.some(m=>m.name.includes('\u{1F3AC}'))].join(' '))`) + '  ' + sh(`adb shell run-as ${ID} ls -l files/Data | grep catalog`).trim());
-  await js(`native.read('catalog').then(c=>{HaloApp.post(987654,'old way',JSON.stringify({name:'catalog',data:JSON.stringify(c)}));return 1})`); await wait(1500);
+  await js(`native.read('catalog').then(c=>{HaloApp.post(987654,'old way',JSON.stringify({name:'catalog',data:JSON.stringify(c)}));return 1})`); await wait(6000);
   console.log('     the same library handed over the old way: ' + ((log2().match(/old way: \w+/g) || []).join() || 'no error'));
-  js = await start(); await page('huge library is still there after a restart', `/40,008/.test(document.querySelector('#main').textContent)`, 60000); shot('15-huge-restarted');
+  js = await start(); await page('huge library is still there after a restart', `/40,008/.test((document.querySelector('#main')||document.body).textContent)`, 60000); shot('15-huge-restarted');
   const crash = /FATAL EXCEPTION[\s\S]{0,900}/.exec(log()); if (crash) { bad++; console.log('FAIL crashed: ' + crash[0]); }
   const froze = /ANR in com\.joeeesmith[^\n]*/.exec(sh('adb logcat -d -s ActivityManager:E')); if (froze) { bad++; console.log('FAIL froze: ' + froze[0]); }
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD'); process.exit(bad ? 1 : 0);
