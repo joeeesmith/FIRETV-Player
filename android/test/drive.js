@@ -11,9 +11,9 @@ async function connect() {
       const pid = sh(`adb shell pidof ${ID}`).trim(); if (!pid) continue;
       sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
       const page = (await (await fetch('http://127.0.0.1:9333/json')).json()).find((t) => t.type === 'page'); if (!page) continue;
-      const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, x) => { ws.onopen = r; ws.onerror = x; }); let id = 0; const jobs = {};
+      const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r, x) => { ws.onopen = r; ws.onerror = x; }); let id = 0; const jobs = {}; ws.onclose = () => { for (const k in jobs) jobs[k]({ exceptionDetails: { exception: 'the app went away' } }); };
       ws.onmessage = (m) => { const d = JSON.parse(m.data); if (jobs[d.id]) jobs[d.id](d.result); };
-      return async (expression) => { const r = await new Promise((f) => { const n = ++id; jobs[n] = f; ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); }); if (r.exceptionDetails) throw new Error(expression.slice(0, 80) + ': ' + JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
+      return async (expression) => { const r = await new Promise((f) => { const n = ++id; jobs[n] = (d) => { delete jobs[n]; f(d); }; if (ws.readyState !== 1) return jobs[n]({ exceptionDetails: { exception: 'the app went away' } }); ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); }); if (r.exceptionDetails) throw new Error(expression.slice(0, 80) + ': ' + JSON.stringify(r.exceptionDetails.exception)); return r.result.value; };
     } catch (e) { /* still starting */ }
   }
   throw new Error('The app never opened');
