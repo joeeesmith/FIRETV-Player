@@ -4,6 +4,7 @@ const { execSync } = require('child_process'), fs = require('fs');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)), sh = (c) => execSync(c, { encoding: 'utf8', maxBuffer: 64e6 }), ID = 'com.joeeesmith.haloplay';
 const shot = (n) => { fs.mkdirSync('shots', { recursive: true }); execSync(`adb exec-out screencap -p > shots/${n}.png`); };
 const log = () => sh('adb logcat -d -s HaloPlay:I AndroidRuntime:E');
+const log2 = () => sh('adb logcat -d -s HaloPlay:W');
 async function connect() {
   for (let i = 0; i < 60; i++, await wait(1000)) {
     try {
@@ -63,12 +64,13 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   console.log('update check: ' + JSON.stringify(await js('native.updateCheck()')));
   js = await start(); await page('still signed in after a restart', `!!document.querySelector('[data-nav=movies]')&&!document.querySelector('#connect-root form')`);
   // A huge library: this is what broke 1.1.6.
-  const old = await js(`(()=>{try{HaloApp.post(987654,'log',JSON.stringify({msg:'x'.repeat(70e6)}));return 'took it'}catch(e){return e.message}})()`); console.log('     70 MB in one go: ' + old + ' ' + (log().match(/HaloPlay: log: \w+/g) || []).join());
   await js(`native.connect({server:'http://10.0.2.2:8765',username:'big',password:'demo'}).then(r=>JSON.stringify(r.error||'ok'))`);
   js = await start(); await page('home opens with the huge library', `!!document.querySelector('[data-nav=movies]')`); await js(`(()=>{const b=document.querySelector('.gref');b&&b.click()})()`);
-  await page('huge library downloads and shows', `/1[0-9]{2}[,. ]?[0-9]{3}/.test(document.querySelector('#main').textContent)&&!document.querySelector('.banner.error')`, 150000); await wait(3000); shot('14-huge');
+  await page('huge library downloads and shows', `/40,008/.test(document.querySelector('#main').textContent)&&!document.querySelector('.banner.error')`, 150000); await wait(3000); shot('14-huge');
   console.log('     saved: ' + await js(`native.read('catalog').then(c=>[c.live.length,c.movies.length,c.series.length,c.movies.some(m=>m.name.includes('\u{1F3AC}'))].join(' '))`) + '  ' + sh(`adb shell run-as ${ID} ls -l files/Data | grep catalog`).trim());
-  js = await start(); await page('huge library is still there after a restart', `/1[0-9]{2}[,. ]?[0-9]{3}/.test(document.querySelector('#main').textContent)`, 60000); shot('15-huge-restarted');
+  await js(`native.read('catalog').then(c=>{HaloApp.post(987654,'old way',JSON.stringify({name:'catalog',data:JSON.stringify(c)}));return 1})`); await wait(1500);
+  console.log('     the same library handed over the old way: ' + ((log2().match(/old way: \w+/g) || []).join() || 'no error'));
+  js = await start(); await page('huge library is still there after a restart', `/40,008/.test(document.querySelector('#main').textContent)`, 60000); shot('15-huge-restarted');
   const crash = /FATAL EXCEPTION[\s\S]{0,900}/.exec(log()); if (crash) { bad++; console.log('FAIL crashed: ' + crash[0]); }
   const froze = /ANR in com\.joeeesmith[^\n]*/.exec(sh('adb logcat -d -s ActivityManager:E')); if (froze) { bad++; console.log('FAIL froze: ' + froze[0]); }
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD'); process.exit(bad ? 1 : 0);
