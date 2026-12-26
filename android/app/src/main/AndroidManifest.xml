@@ -22,7 +22,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|mcc|mnc|locale|layoutDirection|touchscreen|fontScale|fontWeightAdjustment|colorMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -34,7 +34,7 @@
 
         <activity
             android:name=".PlayerActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|mcc|mnc|locale|layoutDirection|touchscreen|fontScale|fontWeightAdjustment|colorMode"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:supportsPictureInPicture="true"

@@ -50,10 +50,11 @@ class PlayerActivity : Activity() {
         private var payload = JSONObject()
         private var done: ((String) -> Unit)? = null
         private var open: PlayerActivity? = null
+        private var carryOn = 0 // the episode to pick up from if Android restarts this screen
         /** The list of episodes can be too long for Android's own way of passing data between screens, so it's handed over here. */
         fun start(from: Activity, json: String, then: (String) -> Unit) {
             open?.close()
-            payload = JSONObject(json); done = then
+            payload = JSONObject(json); done = then; carryOn = 0
             from.startActivity(Intent(from, PlayerActivity::class.java))
         }
         private val RED = Color.rgb(199, 0, 0); private val PALE = Color.rgb(208, 211, 255); private val GLASS = Color.argb(41, 208, 211, 255)
@@ -95,7 +96,7 @@ class PlayerActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         build()
         hideBars()
-        begin(0)
+        begin(carryOn.coerceIn(0, items.length() - 1))
         ui.post(ticker)
     }
     private fun hideBars() {
@@ -215,7 +216,15 @@ class PlayerActivity : Activity() {
     override fun onPictureInPictureModeChanged(on: Boolean, c: Configuration) { super.onPictureInPictureModeChanged(on, c); controls.alpha = 0f; controls.show(!on) }
     override fun onStart() { super.onStart(); if (pausedByUs) { pausedByUs = false; engine?.play() } }
     override fun onStop() { super.onStop(); if (closed) return; if (pip()) close() else if (engine?.playing == true) { pausedByUs = live; engine?.pause() } }
-    override fun onDestroy() { close(); super.onDestroy() }
+    override fun onDestroy() {
+        // Android is only rebuilding the screen (a display setting changed, say): carry on from the same spot in the new one.
+        if (isChangingConfigurations && !closed) {
+            record(); progress[id]?.let { item.put("startAt", it.first) }
+            carryOn = index; closed = true; if (open === this) open = null
+            ui.removeCallbacksAndMessages(null); engine?.stop(); engine = null
+        } else close()
+        super.onDestroy()
+    }
     @Deprecated("Deprecated in Java") override fun onBackPressed() = close()
 
     // ───────── Controls ─────────

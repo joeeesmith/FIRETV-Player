@@ -39,7 +39,9 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   await js(`document.querySelector('[data-nav=movies]').click()`); await page('films listed', `!!document.querySelector('.vbox .card')`); await wait(800); shot('04-films');
   await named('.vbox .card', 'MP4'); await page('film page', `!!document.querySelector('.rb.play')`); await wait(800); shot('05-film');
   sh('adb logcat -c'); await js(`document.querySelector('.rb.play').click()`);
-  await plays('film plays (MP4)', /PLAYER playing exo .*mp4/); shot('06-playing'); await wait(3500); await back();
+  await plays('film plays (MP4)', /PLAYER playing exo .*mp4/); shot('06-playing');
+  sh('adb shell settings put system font_scale 1.15'); await wait(2500); sh('adb shell settings put system font_scale 1.0'); await wait(2500);
+  await until('still playing after the text size changes', () => !/PLAYER closed/.test(log())); await back();
   await until('Back closes the player', () => /PLAYER closed/.test(log()));
   await page('how far you got is saved', `native.read('library').then(l=>l.history.some(h=>h.id==='101'&&h.position>2))`);
   sh('adb shell input keyevent 4'); await page('Back leaves the film page', `!document.querySelector('.rb.play')`);
