@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        Store.tidy(this)
         web = WebView(this)
         web.setBackgroundColor(Color.rgb(5, 13, 24))
         web.overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -90,8 +91,14 @@ class MainActivity : Activity() {
     private fun emit(channel: String, payload: JSONObject) = js("window.__nativeEvent&&window.__nativeEvent(${JSONObject.quote(channel)},$payload)")
 
     private inner class Bridge {
+        /** One piece of a file, written straight to disk. The last piece puts the finished file in place. */
+        @JavascriptInterface fun write(job: Int, name: String, part: String, last: Boolean): Boolean = try {
+            Store.append(this@MainActivity, name, job, part)
+            if (last) files.submit { Store.finish(this@MainActivity, name, job) }.get()
+            true
+        } catch (e: Throwable) { Log.w(TAG, "write $name: ${e.javaClass.simpleName}"); Store.drop(this@MainActivity, name, job); false }
         @JavascriptInterface fun post(id: Int, op: String, json: String) {
-            val a = JSONObject(json)
+            val a = try { JSONObject(json) } catch (e: Throwable) { Log.w(TAG, "$op: ${e.javaClass.simpleName}"); reply(id, "null"); return }
             fun work(pool: java.util.concurrent.ExecutorService, f: () -> String) = pool.execute { reply(id, try { f() } catch (e: Throwable) { Log.w(TAG, "$op: ${e.javaClass.simpleName}"); "null" }) }
             fun ui(f: () -> Unit) = runOnUiThread { f(); reply(id, "true") }
             when (op) {
@@ -103,7 +110,6 @@ class MainActivity : Activity() {
                 }
                 "saveCreds" -> work(files) { Vault.save(this@MainActivity, a.getString("creds")); "true" }
                 "clearCreds" -> work(files) { Vault.clear(this@MainActivity); "true" }
-                "write" -> work(files) { Store.write(this@MainActivity, a.getString("name"), a.getString("data")); "true" }
                 "remove" -> work(files) { Store.file(this@MainActivity, a.getString("name")).delete(); "true" }
                 "sizes" -> work(files) { JSONObject().put("data", Store.size(Store.dir(this@MainActivity))).put("cache", Store.size(cacheDir)).toString() }
                 "clearCache" -> ui { web.clearCache(true) }

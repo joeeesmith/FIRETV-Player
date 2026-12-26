@@ -35,6 +35,27 @@ swap("  const bridge = (op, args) => window.webkit.messageHandlers.bridge.postMe
 swap('/** Swift calls this', '/** The app calls this'); swap('(app://local/__proxy)', '(/__proxy)');
 swap("return fetch(u, { method: 'GET', signal: opts.signal, cache: 'no-store' });", "return fetch(u, { method: 'GET', signal: opts.signal, cache: 'no-store' }).then((r) => { const why = r.headers.get('X-Failed'); if (why) throw new Error(why); return r; });");
 swap("const storeRead = async (name) => { const s = await bridge('read', { name });", "const storeRead = async (name) => { const s = await (await fetch('/__store?name=' + encodeURIComponent(name), { cache: 'no-store' })).text();");
+swap("  const storeWrite = (name, data) => bridge('write', { name, data: JSON.stringify(data) }).then(() => true);", `  // A big provider's library is tens of megabytes. Handing that over in one go runs Android out of memory, so it goes in
+  // pieces, each written to disk straight away. Writes to the same file wait for each other, so an older one can't win.
+  const PIECE = 512 * 1024, writing = {};
+  const storeWrite = (name, data) => {
+    const text = JSON.stringify(data === undefined ? null : data);
+    const send = async () => {
+      const job = ++jobs;
+      for (let at = 0, n = 0; ; n++) {
+        let end = Math.min(at + PIECE, text.length);
+        if (end < text.length && (text.charCodeAt(end - 1) & 0xFC00) === 0xD800) end--; // never split an emoji
+        const last = end >= text.length;
+        if (!window.HaloApp.write(job, name, text.slice(at, end), last)) throw new Error('Could not save ' + name);
+        if (last) return true;
+        at = end; if (n % 4 === 3) await new Promise((r) => setTimeout(r)); // let the screen breathe
+      }
+    };
+    const run = writing[name] ? writing[name].catch(() => {}).then(send) : send();
+    writing[name] = run; const tidy = () => { if (writing[name] === run) delete writing[name]; }; run.then(tidy, tidy);
+    return run;
+  };`);
+swap("        await storeWrite('catalog', r.catalog);\n        return r;", "        // If it can't be saved (a full phone, say) the library still shows; it just downloads again next time.\n        try { await storeWrite('catalog', r.catalog); } catch (e) { bridge('log', { msg: String(e.message) }); }\n        return r;");
 swap('(password kept in the iOS Keychain)', '(password encrypted with a key held by Android)');
 swap("platform: 'ios',\n", "platform: 'android',\n"); swap("platform: 'ios', arch: 'arm64'", "platform: 'android', arch: ''");
 swap('open in Safari', 'open in the browser');

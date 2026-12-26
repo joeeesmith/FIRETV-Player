@@ -17,13 +17,22 @@ const file = (req, res, name, type) => {
   res.writeHead(m ? 206 : 200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': z - a + 1, ...(m ? { 'Content-Range': `bytes ${a}-${z}/${n}` } : {}) });
   fs.createReadStream(f, { start: a, end: z }).pipe(res);
 };
+// Signing in as "big" gives a library the size of the largest real ones: 200,000 titles, about 60 MB.
+let bigLib = null;
+const big = () => bigLib || (bigLib = (() => {
+  const fill = (n, f) => Array.from({ length: n }, (_, i) => f(i)), art = (i) => `http://pictures.example.com/library/artwork/large/${i}-poster-image-600x900.jpg`;
+  return { ...answers,
+    get_live_streams: live.concat(fill(40000, (i) => ({ num: 100 + i, name: `UK: Channel ${i} HD`, stream_id: 1000 + i, category_id: String(1 + i % 3), stream_icon: art(i), epg_channel_id: `channel${i}.example`, tv_archive: 0 }))),
+    get_vod_streams: movies.concat(fill(130000, (i) => ({ stream_id: 100000 + i, name: `Big Film Number ${i} \u{1F3AC} (2024)`, category_id: '10', added: s(now - 10 * H - i * 6e4), rating: '6', container_extension: 'mp4', stream_icon: art(i) }))),
+    get_series: answers.get_series.concat(fill(30000, (i) => ({ series_id: 300000 + i, name: `Big Series Number ${i}`, category_id: '20', cover: art(i), plot: 'A long description that says a little about what happens in this one. '.repeat(3), rating: '6' }))) };
+})());
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'); console.log(req.method, u.pathname, u.searchParams.get('action') || '');
   if (u.pathname === '/player_api.php') {
-    const a = u.searchParams.get('action'), ok = u.searchParams.get('username') === 'demo' && u.searchParams.get('password') === 'demo';
+    const a = u.searchParams.get('action'), who = u.searchParams.get('username'), ok = ['demo', 'big'].includes(who) && u.searchParams.get('password') === 'demo';
     const id = u.searchParams.get('vod_id'), film = movies.find((x) => String(x.stream_id) === id) || movies[0];
     const body = !a ? { user_info: { auth: ok ? 1 : 0, username: 'demo', status: 'Active', exp_date: s(now + 200 * 24 * H), active_cons: '0', max_connections: '2', allowed_output_formats: ['m3u8', 'ts'] }, server_info: { timezone: 'Europe/London', timestamp_now: +s(now) } }
-      : a === 'get_vod_info' ? { info: { plot: 'A test card, some beeps and a counter.', genre: 'Test', duration_secs: 90 }, movie_data: { container_extension: film.container_extension } } : answers[a] || [];
+      : a === 'get_vod_info' ? { info: { plot: 'A test card, some beeps and a counter.', genre: 'Test', duration_secs: 90 }, movie_data: { container_extension: film.container_extension } } : (who === 'big' ? big() : answers)[a] || [];
     res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(body));
   }
   if (u.pathname === '/poster.jpg') return file(req, res, 'poster.jpg', 'image/jpeg');

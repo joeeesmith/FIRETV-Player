@@ -47,11 +47,15 @@ object Vault {
 object Store {
     fun dir(c: Context) = File(c.filesDir, "Data").apply { mkdirs() }
     fun file(c: Context, name: String) = File(dir(c), name.filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '@' } + ".json")
-    fun write(c: Context, name: String, data: String) {
-        val f = file(c, name); val tmp = File(f.path + ".tmp")
-        tmp.writeText(data)
-        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    private fun part(c: Context, name: String, job: Int) = File(file(c, name).path + ".$job.tmp")
+    fun append(c: Context, name: String, job: Int, text: String) = part(c, name, job).appendText(text)
+    fun finish(c: Context, name: String, job: Int) {
+        val f = file(c, name); val tmp = part(c, name, job)
+        if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw java.io.IOException("rename") }
     }
+    fun drop(c: Context, name: String, job: Int) { try { part(c, name, job).delete() } catch (e: Exception) { } }
+    /** Pieces left behind if the app was closed halfway through saving. */
+    fun tidy(c: Context) = dir(c).listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() }
     /** Streams a file straight into the page: the catalogue can be tens of megabytes. Waits for any write in progress. */
     fun open(c: Context, queue: ExecutorService, name: String): WebResourceResponse {
         val body: InputStream = queue.submit(Callable<InputStream> { val f = file(c, name); if (f.exists()) f.inputStream() else ByteArrayInputStream(ByteArray(0)) }).get()

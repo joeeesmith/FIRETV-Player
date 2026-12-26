@@ -62,6 +62,13 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   await js(`document.querySelector('[data-more]').click()`); await wait(700); shot('13-more'); sh('adb shell input keyevent 4'); await page('Back closes the menu', `!document.querySelector('#modal-root').firstElementChild`);
   console.log('update check: ' + JSON.stringify(await js('native.updateCheck()')));
   js = await start(); await page('still signed in after a restart', `!!document.querySelector('[data-nav=movies]')&&!document.querySelector('#connect-root form')`);
+  // A huge library: this is what broke 1.1.6.
+  const old = await js(`(()=>{try{HaloApp.post(987654,'log',JSON.stringify({msg:'x'.repeat(70e6)}));return 'took it'}catch(e){return e.message}})()`); console.log('     70 MB in one go: ' + old + ' ' + (log().match(/HaloPlay: log: \w+/g) || []).join());
+  await js(`native.connect({server:'http://10.0.2.2:8765',username:'big',password:'demo'}).then(r=>JSON.stringify(r.error||'ok'))`);
+  js = await start(); await page('home opens with the huge library', `!!document.querySelector('[data-nav=movies]')`); await js(`(()=>{const b=document.querySelector('.gref');b&&b.click()})()`);
+  await page('huge library downloads and shows', `/1[0-9]{2}[,. ]?[0-9]{3}/.test(document.querySelector('#main').textContent)&&!document.querySelector('.banner.error')`, 150000); await wait(3000); shot('14-huge');
+  console.log('     saved: ' + await js(`native.read('catalog').then(c=>[c.live.length,c.movies.length,c.series.length,c.movies.some(m=>m.name.includes('\u{1F3AC}'))].join(' '))`) + '  ' + sh(`adb shell run-as ${ID} ls -l files/Data | grep catalog`).trim());
+  js = await start(); await page('huge library is still there after a restart', `/1[0-9]{2}[,. ]?[0-9]{3}/.test(document.querySelector('#main').textContent)`, 60000); shot('15-huge-restarted');
   const crash = /FATAL EXCEPTION[\s\S]{0,900}/.exec(log()); if (crash) { bad++; console.log('FAIL crashed: ' + crash[0]); }
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD'); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + e.message); try { shot('error'); console.log(log().slice(-4000)); } catch (x) { /* no device */ } process.exit(1); });
