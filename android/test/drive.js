@@ -41,7 +41,12 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   sh('adb logcat -c'); await js(`document.querySelector('.rb.play').click()`);
   await plays('film plays (MP4)', /PLAYER playing exo .*mp4/); shot('06-playing');
   sh('adb shell settings put system font_scale 1.15'); await wait(2500); sh('adb shell settings put system font_scale 1.0'); await wait(2500);
-  await until('still playing after the text size changes', () => !/PLAYER closed/.test(log())); await back();
+  await until('still playing after the text size changes', () => !/PLAYER closed/.test(log()));
+  // New theme colours make Android rebuild every open screen. The film and the page behind it both have to survive.
+  await js('window.stillHere=1'); sh(`adb shell "settings put secure theme_customization_overlay_packages '{\\"android.theme.customization.system_palette\\":\\"B1611C\\",\\"android.theme.customization.accent_color\\":\\"B1611C\\",\\"android.theme.customization.color_source\\":\\"preset\\"}'"`);
+  await wait(8000); console.log('     rebuilt: ' + ((log().match(/PLAYER rebuilt.*|MAIN rebuilt.*/g) || []).join(' | ') || 'not this time'));
+  await until('still playing after the theme colours change', () => !/PLAYER closed/.test(log()) && (log().match(/PLAYER (load|playing|rebuilt)/g) || []).pop() === 'PLAYER playing'); await back();
+  await page('the page behind it did not reload', 'window.stillHere===1');
   await until('Back closes the player', () => /PLAYER closed/.test(log()));
   await page('how far you got is saved', `native.read('library').then(l=>l.history.some(h=>h.id==='101'&&h.position>2))`);
   sh('adb shell input keyevent 4'); await page('Back leaves the film page', `!document.querySelector('.rb.play')`);

@@ -220,7 +220,7 @@ class PlayerActivity : Activity() {
         // Android is only rebuilding the screen (a display setting changed, say): carry on from the same spot in the new one.
         if (isChangingConfigurations && !closed) {
             record(); progress[id]?.let { item.put("startAt", it.first) }
-            carryOn = index; closed = true; if (open === this) open = null
+            log("rebuilt"); carryOn = index; closed = true; if (open === this) open = null
             ui.removeCallbacksAndMessages(null); engine?.stop(); engine = null
         } else close()
         super.onDestroy()

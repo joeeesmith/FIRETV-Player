@@ -6,10 +6,12 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
@@ -33,13 +35,25 @@ class MainActivity : Activity() {
     private val files = Executors.newSingleThreadExecutor() // in order, so a read never overtakes a write
     private val jobs = Executors.newCachedThreadPool()
     private var waitingApk: File? = null
+    private lateinit var relay: Relay
+    private var pageDied = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
-        Store.tidy(this)
-        web = WebView(this)
+        // Android rebuilds this screen when some settings change, such as the theme colours. The page moves across as it is,
+        // so nothing reloads and whatever was playing or being typed is still there.
+        @Suppress("DEPRECATION") val kept = lastNonConfigurationInstance as? Pair<*, *>
+        if (kept != null) {
+            web = kept.first as WebView; relay = kept.second as Relay
+            (web.context as MutableContextWrapper).baseContext = this
+            Log.i(TAG, "MAIN rebuilt, page kept")
+        } else {
+            Store.tidy(this)
+            web = WebView(MutableContextWrapper(this)); relay = Relay()
+        }
+        relay.to = Bridge()
         web.setBackgroundColor(Color.rgb(5, 13, 24))
         web.overScrollMode = WebView.OVER_SCROLL_NEVER
         web.isHapticFeedbackEnabled = true
@@ -68,7 +82,7 @@ class MainActivity : Activity() {
                 if (request.url.scheme == "https") try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: Exception) { }
                 return true
             }
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { recreate(); return true }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { pageDied = true; recreate(); return true }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onJsConfirm(v: WebView, url: String, message: String, r: JsResult): Boolean {
@@ -81,8 +95,10 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        web.addJavascriptInterface(Bridge(), "HaloApp")
         setContentView(web)
+        lastTheme?.let { theme(it) }
+        if (kept != null) return
+        web.addJavascriptInterface(relay, "HaloApp")
         web.loadUrl("https://$HOST/assets/www/index.html")
     }
 
@@ -90,14 +106,29 @@ class MainActivity : Activity() {
     private fun reply(id: Int, json: String) = js("window.__reply($id,$json)")
     private fun emit(channel: String, payload: JSONObject) = js("window.__nativeEvent&&window.__nativeEvent(${JSONObject.quote(channel)},$payload)")
 
-    private inner class Bridge {
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onRetainNonConfigurationInstance(): Any? {
+        if (pageDied) return null
+        (web.parent as? ViewGroup)?.removeView(web)
+        return web to relay
+    }
+
+    /** What the page talks to. It stays the same when the screen is rebuilt, and passes everything to the current one. */
+    class Relay {
+        @Volatile internal var to: Target? = null
+        @JavascriptInterface fun write(job: Int, name: String, part: String, last: Boolean): Boolean = to?.write(job, name, part, last) ?: false
+        @JavascriptInterface fun post(id: Int, op: String, json: String) { to?.post(id, op, json) }
+    }
+    internal interface Target { fun write(job: Int, name: String, part: String, last: Boolean): Boolean; fun post(id: Int, op: String, json: String) }
+
+    private inner class Bridge : Target {
         /** One piece of a file, written straight to disk. The last piece puts the finished file in place. */
-        @JavascriptInterface fun write(job: Int, name: String, part: String, last: Boolean): Boolean = try {
+        override fun write(job: Int, name: String, part: String, last: Boolean): Boolean = try {
             Store.append(this@MainActivity, name, job, part)
             if (last) files.submit { Store.finish(this@MainActivity, name, job) }.get()
             true
         } catch (e: Throwable) { Log.w(TAG, "write $name: ${e.javaClass.simpleName}"); Store.drop(this@MainActivity, name, job); false }
-        @JavascriptInterface fun post(id: Int, op: String, json: String) {
+        override fun post(id: Int, op: String, json: String) {
             val a = try { JSONObject(json) } catch (e: Throwable) { Log.w(TAG, "$op: ${e.javaClass.simpleName}"); reply(id, "null"); return }
             fun work(pool: java.util.concurrent.ExecutorService, f: () -> String) = pool.execute { reply(id, try { f() } catch (e: Throwable) { Log.w(TAG, "$op: ${e.javaClass.simpleName}"); "null" }) }
             fun ui(f: () -> Unit) = runOnUiThread { f(); reply(id, "true") }
@@ -136,6 +167,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun theme(t: String) {
+        lastTheme = t
         val bg = when (t) { "light" -> Color.rgb(238, 240, 255); "grey" -> Color.rgb(11, 11, 11); else -> Color.rgb(5, 13, 24) }
         window.statusBarColor = bg; window.navigationBarColor = bg; web.setBackgroundColor(bg); window.decorView.setBackgroundColor(bg)
         WindowInsetsControllerCompat(window, web).apply { isAppearanceLightStatusBars = t == "light"; isAppearanceLightNavigationBars = t == "light" }
@@ -156,10 +188,11 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         web.evaluateJavascript("window.__back?window.__back():'exit'") { r -> if (r != "\"ok\"") moveTaskToBack(true) }
     }
-    override fun onDestroy() { web.destroy(); super.onDestroy() }
+    override fun onDestroy() { if (!isChangingConfigurations || pageDied) web.destroy(); super.onDestroy() }
 
     companion object {
         const val TAG = "HaloPlay"
+        private var lastTheme: String? = null
         private const val HOST = "appassets.androidplatform.net"
     }
 }
