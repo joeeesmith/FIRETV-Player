@@ -70,5 +70,6 @@ await page('a wrong address gives a message', `!!document.querySelector('.err-sl
   console.log('     saved: ' + await js(`native.read('catalog').then(c=>[c.live.length,c.movies.length,c.series.length,c.movies.some(m=>m.name.includes('\u{1F3AC}'))].join(' '))`) + '  ' + sh(`adb shell run-as ${ID} ls -l files/Data | grep catalog`).trim());
   js = await start(); await page('huge library is still there after a restart', `/1[0-9]{2}[,. ]?[0-9]{3}/.test(document.querySelector('#main').textContent)`, 60000); shot('15-huge-restarted');
   const crash = /FATAL EXCEPTION[\s\S]{0,900}/.exec(log()); if (crash) { bad++; console.log('FAIL crashed: ' + crash[0]); }
+  const froze = /ANR in com\.joeeesmith[^\n]*/.exec(sh('adb logcat -d -s ActivityManager:E')); if (froze) { bad++; console.log('FAIL froze: ' + froze[0]); }
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD'); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + e.message); try { shot('error'); console.log(log().slice(-4000)); } catch (x) { /* no device */ } process.exit(1); });
