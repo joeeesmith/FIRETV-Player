@@ -14,6 +14,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         w.rootViewController = WebViewController()
         w.makeKeyAndVisible()
         window = w
+        #if DEBUG
+        // Tests: -playtest <file with a payload> opens the player by itself and writes what happens to Documents/play.log.
+        let a = ProcessInfo.processInfo.arguments
+        if let i = a.firstIndex(of: "-playtest"), i + 1 < a.count, let d = Data(base64Encoded: a[i + 1]), let p = try? JSONDecoder().decode(PlayPayload.self, from: d) {
+            UserDefaults.standard.removeObject(forKey: a.contains("-keep") ? "none" : "liveTS")
+            PlayerViewController.tracing = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let vc = PlayerViewController(payload: p) { _ in }
+                vc.modalPresentationStyle = .fullScreen
+                w.rootViewController?.present(vc, animated: false)
+            }
+        }
+        #endif
         return true
     }
 

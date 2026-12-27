@@ -43,6 +43,18 @@ enum Store {
     }
 }
 
+/// Remembers providers whose HLS doesn't work, so their channels open straight away with the plain stream. Forgotten after 3 days.
+enum LiveMemory {
+    private static let key = "liveTS"
+    private static var all: [String: Double] { UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:] }
+    static func prefersTS(_ host: String) -> Bool { Date().timeIntervalSince1970 - (all[host] ?? 0) < 3 * 86400 }
+    static func set(_ host: String, ts: Bool) {
+        var a = all
+        if ts { a[host] = Date().timeIntervalSince1970 } else if a.removeValue(forKey: host) == nil { return }
+        UserDefaults.standard.set(a, forKey: key)
+    }
+}
+
 /// Network jobs the page can't do itself.
 enum Net {
     static let ua = "HaloPlay/1.0 (iPhone)"

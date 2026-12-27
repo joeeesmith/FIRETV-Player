@@ -17,6 +17,15 @@ final class PlayerViewController: UIViewController {
     private var progress: [String: (Double, Double)] = [:]
     private var state: EngineState = .loading
     private var loadingSince = Date()
+    // Live TV: the ways of playing this copy of the channel, best first, and how long they've had.
+    private struct Route { let url: String; let vlc: Bool; var isHLS: Bool { url.lowercased().contains(".m3u8") } }
+    private var routes: [Route] = []
+    private var openedAt = Date()            // when this attempt began; the search for a working stream has an overall limit
+    private var steadySince: Date?           // playing without a break since
+    private var lastTime = -1.0, lastMove = Date()
+    private var everPlayed = false, accountChecked = false, accountNote: String?
+    private var hlsFailed = false, attempt = 0
+    private static let searchLimit: TimeInterval = 45
     private var skipDismissed = Set<Int>()
     private var fill = false
     private var ticker: Timer?
@@ -139,7 +148,7 @@ final class PlayerViewController: UIViewController {
         nextBtn.isHidden = !hasNext
         skipCard.isHidden = true
         note.isHidden = true; retryBtn.isHidden = true
-        load(current.url, startAt: current.startAt ?? 0)
+        if payload.live { startLive() } else { load(current.url, startAt: current.startAt ?? 0) }
         updateNowPlaying()
     }
 
@@ -150,6 +159,139 @@ final class PlayerViewController: UIViewController {
         let ext = url.pathExtension.lowercased()
         return !["m3u8", "mp4", "m4v", "mov", "mp3", "aac", "m4a"].contains(ext)
     }
+
+    // MARK: Live TV
+    private var liveHost: String { URL(string: current.url)?.host ?? "" }
+
+    /// The iPhone's own player on HLS allows AirPlay and picture-in-picture, so it normally goes first. Many providers'
+    /// HLS is missing or broken though, while the plain stream (which the Firestick and Mac use) is fine, so that's next.
+    private func liveRoutes(_ url: String, _ fallback: String?) -> [Route] {
+        var out = [Route(url: url, vlc: !url.lowercased().contains(".m3u8"))]
+        if let fb = fallback, fb != url { out.append(Route(url: fb, vlc: true)) }
+        if out[0].isHLS { out.append(Route(url: url, vlc: true)) }
+        let formats = (payload.formats ?? []).map { $0.lowercased() }
+        let noHLS = !formats.isEmpty && !formats.contains("m3u8") && formats.contains("ts")
+        if out.count > 1, !out[1].isHLS, noHLS || LiveMemory.prefersTS(liveHost) { out.swapAt(0, 1) }
+        return out
+    }
+    private func startLive() {
+        openedAt = Date(); everPlayed = false; accountChecked = false; accountNote = nil
+        beginFeed()
+    }
+    private func beginFeed() {
+        hlsFailed = false; reconnects = 0
+        routes = liveRoutes(current.url, current.fallback)
+        playRoute(first: true)
+    }
+    /// Starts the next way in the list. The old connection is closed first and given a moment, because many logins allow
+    /// only one at a time and would refuse the new one.
+    private func playRoute(first: Bool = false) {
+        guard let r = routes.first else { return }
+        attempt += 1; let mine = attempt
+        steadySince = nil; lastTime = -1; lastMove = Date()
+        state = .loading; loadingSince = Date(); spinner.startAnimating()
+        trace("try \(r.vlc ? "vlc" : "av") \(r.isHLS ? "hls" : "ts")")
+        if first && engine == nil { load(r.url, startAt: 0, forceVLC: r.vlc); return }
+        dropEngine()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self = self, !self.closed, self.attempt == mine else { return }
+            self.load(r.url, startAt: 0, forceVLC: r.vlc)
+        }
+    }
+    private func dropEngine() {
+        engine?.onState = nil; engine?.stop(); engine?.view.removeFromSuperview(); engine = nil
+    }
+    /// A live stream failed, dropped or never started.
+    private func recoverLive(_ why: String, noPicture: Bool = false) {
+        trace("problem: \(why)")
+        checkAccount()
+        if let r = routes.first {
+            // It was playing: the connection dropped, so try the same way again. Only steady playing earns new tries,
+            // otherwise a stream that starts and stops would go round for ever.
+            if everPlayed, !noPicture, reconnects < 2 { reconnects += 1; showNote("Reconnecting…"); openedAt = Date(); playRoute(); return }
+            if r.isHLS && !r.vlc && !noPicture { hlsFailed = true }
+            routes.removeFirst()
+        }
+        if noPicture { routes = routes.filter { !$0.isHLS } + routes.filter { $0.isHLS } }
+        let late = Date().timeIntervalSince(openedAt) > Self.searchLimit
+        if !late, !routes.isEmpty { showNote("Trying another way to play this channel…"); playRoute(); return }
+        if !late, !alts.isEmpty {
+            deadIds.insert(current.id); okIds.remove(current.id)
+            let a = alts.removeFirst()
+            current = PlayItem(id: a.id, title: current.title, subtitle: current.subtitle, url: a.url, fallback: a.fallback, startAt: 0)
+            showNote("That feed isn't working. Trying another copy of this channel…")
+            beginFeed(); return
+        }
+        failLive()
+    }
+    private func failLive() {
+        dropEngine(); attempt += 1
+        // When nothing at all would play, the fault is usually the login or the provider, so don't mark channels as broken.
+        if okIds.isEmpty { deadIds.removeAll() }
+        fail(accountNote ?? "Your provider isn't sending this channel right now. Try another channel. If none of them play, check with your provider that your login is still active.")
+    }
+    /// Asks the provider about the login, once, when a channel won't start: an expired login still shows every channel.
+    private func checkAccount() {
+        guard !accountChecked, !everPlayed, let s = payload.accountUrl, let u = URL(string: s) else { return }
+        accountChecked = true
+        let mine = openedAt
+        var r = URLRequest(url: u, timeoutInterval: 10); r.setValue(Net.ua, forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: r) { [weak self] data, _, _ in
+            guard let d = data, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let i = j["user_info"] as? [String: Any] else { return }
+            func num(_ k: String) -> Int? { (i[k] as? NSNumber)?.intValue ?? (i[k] as? String).flatMap { Int($0) } }
+            let status = (i["status"] as? String ?? "").lowercased(), exp = num("exp_date") ?? 0
+            DispatchQueue.main.async {
+                guard let self = self, !self.closed, !self.everPlayed, self.openedAt == mine else { return }
+                if num("auth") == 0 || ["expired", "banned", "disabled"].contains(status) || (exp > 946_684_800 && Double(exp) < Date().timeIntervalSince1970) {
+                    self.accountNote = status == "banned" || status == "disabled" ? "Your provider has switched this login off. Contact them to sort it out."
+                        : num("auth") == 0 ? "Your provider no longer accepts this login. Check it in Settings, or contact them."
+                        : "Your login with your TV provider has expired. Renew it with them and channels will play again."
+                    self.routes = []; self.alts = []; self.failLive()
+                } else if let used = num("active_cons"), let most = num("max_connections"), most > 0, used >= most {
+                    self.accountNote = "Your login may already be in use on another device (\(used) of \(most) connection\(most == 1 ? "" : "s")). Stop watching there, wait a minute, then try again."
+                }
+            }
+        }.resume()
+    }
+    /// Twice a second while a live channel is open.
+    private func watchLive(_ e: PlayerEngine) {
+        let now = Date(), t = e.time
+        if abs(t - lastTime) > 0.05 { lastTime = t; lastMove = now }
+        // Starting and stopping without ever settling: don't let that go on for ever either.
+        if !everPlayed, now.timeIntervalSince(openedAt) > Self.searchLimit + 15, steadySince.map({ now.timeIntervalSince($0) < 3 }) ?? true { recoverLive("never settled"); return }
+        switch state {
+        case .loading:
+            let waited = now.timeIntervalSince(loadingSince), some = e.receiving
+            if waited > 5, some { e.nudge() }
+            steadySince = nil
+            if waited > (some ? 20 : 9) { loadingSince = now; recoverLive("nothing to show after \(Int(waited))s") }
+        case .playing:
+            if now.timeIntervalSince(lastMove) > 10 { recoverLive("picture froze"); return }
+            if steadySince == nil { steadySince = now }
+            let steady = now.timeIntervalSince(steadySince ?? now)
+            if steady > 4, e.noPicture, routes.count > 1 { recoverLive("sound but no picture", noPicture: true); return }
+            if steady > 8 {
+                if !everPlayed { trace("steady \(usingVLC ? "vlc" : "av")") }
+                everPlayed = true; reconnects = 0; okIds.insert(current.id); deadIds.remove(current.id)
+                if let r = routes.first {
+                    if r.isHLS && !r.vlc { LiveMemory.set(liveHost, ts: false) } else if !r.isHLS && hlsFailed { LiveMemory.set(liveHost, ts: true) }
+                }
+            }
+        default: steadySince = nil; lastMove = now
+        }
+    }
+    #if DEBUG
+    static var tracing = false
+    private let born = Date()
+    private func trace(_ s: String) {
+        guard Self.tracing else { return }
+        let f = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("play.log")
+        let line = String(format: "%.1f ", Date().timeIntervalSince(born)) + s + "\n"
+        if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile() } else { try? Data(line.utf8).write(to: f) }
+    }
+    #else
+    private func trace(_ s: @autoclosure () -> String) {}
+    #endif
 
     private func load(_ urlString: String, startAt: Double, forceVLC: Bool? = nil) {
         guard let url = URL(string: urlString) else { fail("This address isn't valid."); return }
@@ -178,9 +320,8 @@ final class PlayerViewController: UIViewController {
         if closed { return }
         switch s {
         case .playing:
-            if state != .playing { spinner.stopAnimating(); note.isHidden = true; retryBtn.isHidden = true; reconnects = 0 }
+            if state != .playing { spinner.stopAnimating(); note.isHidden = true; retryBtn.isHidden = true; reconnects = payload.live ? reconnects : 0 }
             state = .playing
-            if payload.live { okIds.insert(current.id) }
             scheduleHide()
         case .paused:
             state = .paused; spinner.stopAnimating()
@@ -199,33 +340,23 @@ final class PlayerViewController: UIViewController {
 
     /// Something went wrong: try the other player, then the backup format, then another copy of the channel.
     private func recover(_ why: String) {
+        if payload.live { recoverLive(why); return }
         let pos = engine?.time ?? 0
-        if payload.live && reconnects < 2 && state == .playing {
-            reconnects += 1; showNote("Reconnecting…"); load(currentURL?.absoluteString ?? current.url, startAt: 0); return
-        }
         if !triedOtherEngine, let u = currentURL {
             triedOtherEngine = true
-            load(u.absoluteString, startAt: payload.live ? 0 : max(pos, current.startAt ?? 0), forceVLC: !usingVLC); return
+            load(u.absoluteString, startAt: max(pos, current.startAt ?? 0), forceVLC: !usingVLC); return
         }
         if !triedFallback, let fb = current.fallback {
             triedFallback = true; triedOtherEngine = false
             load(fb, startAt: 0); return
         }
-        if payload.live, !alts.isEmpty {
-            deadIds.insert(current.id); okIds.remove(current.id)
-            let a = alts.removeFirst()
-            current = PlayItem(id: a.id, title: current.title, subtitle: current.subtitle, url: a.url, fallback: a.fallback, startAt: 0)
-            triedOtherEngine = false; triedFallback = false; reconnects = 0
-            showNote("That feed isn't working — trying another copy of this channel…")
-            load(a.url, startAt: 0); return
-        }
-        if payload.live { deadIds.insert(current.id) }
         fail(why)
     }
 
     private func fail(_ why: String) {
         spinner.stopAnimating()
         state = .failed(why)
+        trace("gave up: \(why)")
         showNote("This couldn't be played.\n\(why)")
         retryBtn.isHidden = false
         showControls()
@@ -252,7 +383,8 @@ final class PlayerViewController: UIViewController {
             }
         } else if !skipCard.isHidden && (d - t > max(120, d / 20) || skipDismissed.contains(index)) { skipCard.isHidden = true }
         // Stuck loading: treat as a failure so the next option gets a go.
-        if state == .loading, Date().timeIntervalSince(loadingSince) > (payload.live ? 15 : 30) { loadingSince = Date(); recover("The stream stopped responding") }
+        if payload.live { watchLive(e); return }
+        if state == .loading, Date().timeIntervalSince(loadingSince) > 30 { loadingSince = Date(); recover("The stream stopped responding") }
     }
 
     private func record(completed: Bool = false) {
@@ -326,7 +458,7 @@ final class PlayerViewController: UIViewController {
     @objc private func doFwd() { if let e = engine { e.seek(e.time + 10) }; showControls() }
     @objc private func doNext() { record(completed: true); if hasNext { start(index: index + 1) } }
     @objc private func doKeep() { skipDismissed.insert(index); skipCard.isHidden = true }
-    @objc private func doRetry() { retryBtn.isHidden = true; note.isHidden = true; triedOtherEngine = false; triedFallback = false; load(current.url, startAt: progress[current.id]?.0 ?? current.startAt ?? 0) }
+    @objc private func doRetry() { retryBtn.isHidden = true; note.isHidden = true; triedOtherEngine = false; triedFallback = false; if payload.live { alts = payload.alts ?? []; current = payload.items[index]; startLive(); return }; load(current.url, startAt: progress[current.id]?.0 ?? current.startAt ?? 0) }
     @objc private func doFill() {
         fill.toggle(); engine?.setFill(fill)
         fillBtn.setImage(UIImage(systemName: fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"), for: .normal)

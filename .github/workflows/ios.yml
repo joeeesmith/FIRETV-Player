@@ -76,6 +76,7 @@ jobs:
             open_at -shot play; sleep 17; for I in 1 2 3 4 5; do shot play-$I; sleep 2; done
             open_at -shot live; sleep 24; shot live
             open_at -shot catchup; sleep 24; shot catchup
+            if [ "$N" = phone ]; then bash test/play-tests.sh "$DEV" $ID | tee ../play-tests.txt; echo "${PIPESTATUS[0]}" > ../play-tests.rc; fi
             xcrun simctl shutdown "$DEV" || true
           done
 
@@ -87,6 +88,10 @@ jobs:
           git init -q && git checkout -q -b ci-shots
           git add -A && git -c user.email=ci@haloplay.local -c user.name=CI commit -qm "iOS build ${BUILD_NUMBER}"
           git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ci-shots
+
+      - name: Live channels must recover, or say why, before anything is uploaded
+        run: |
+          cat play-tests.txt; [ "$(cat play-tests.rc)" = 0 ]
 
       - name: Archive and upload to TestFlight
         if: env.ASC_KEY_ID != '' && env.APPLE_TEAM_ID != ''

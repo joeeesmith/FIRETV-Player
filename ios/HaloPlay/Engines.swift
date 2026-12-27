@@ -5,7 +5,9 @@ import MobileVLCKit
 
 struct PlayItem: Codable { let id: String; let title: String; let subtitle: String?; let url: String; let fallback: String?; let startAt: Double? }
 struct AltFeed: Codable { let id: String; let url: String; let fallback: String? }
-struct PlayPayload: Codable { let kind: String; let live: Bool; let artwork: String?; let items: [PlayItem]; let alts: [AltFeed]?; let autoplayNext: Bool?; let buffer: String?; let audioLang: String? }
+struct PlayPayload: Codable { let kind: String; let live: Bool; let artwork: String?; let items: [PlayItem]; let alts: [AltFeed]?; let autoplayNext: Bool?; let buffer: String?; let audioLang: String?
+    /// For live TV: where to ask the provider about the login, and which stream formats it says it offers.
+    var accountUrl: String? = nil; var formats: [String]? = nil }
 
 enum EngineState: Equatable { case loading, playing, paused, ended, failed(String) }
 
@@ -17,6 +19,12 @@ protocol PlayerEngine: AnyObject {
     var time: Double { get }
     var duration: Double { get }
     var isPlaying: Bool { get }
+    /// Something is arriving, even if it isn't enough to start yet.
+    var receiving: Bool { get }
+    /// Playing, but there's sound and no picture (AVPlayer can't show HEVC or MPEG-2 inside an HLS live stream).
+    var noPicture: Bool { get }
+    /// Start with whatever has arrived rather than waiting for a comfortable buffer.
+    func nudge()
     var pip: AVPictureInPictureController? { get }
     func load(_ url: URL, startAt: Double)
     func play()
@@ -105,6 +113,18 @@ final class AVEngine: NSObject, PlayerEngine {
     var time: Double { let t = player.currentTime().seconds; return t.isFinite ? t : 0 }
     var duration: Double { let d = player.currentItem?.duration.seconds ?? 0; return d.isFinite ? d : 0 }
     var isPlaying: Bool { player.timeControlStatus == .playing }
+    var receiving: Bool {
+        guard let i = player.currentItem else { return false }
+        return !i.loadedTimeRanges.isEmpty || (i.accessLog()?.events.contains { $0.numberOfBytesTransferred > 0 } ?? false)
+    }
+    var noPicture: Bool {
+        guard isPlaying, let i = player.currentItem, i.status == .readyToPlay else { return false }
+        return i.presentationSize == .zero && !player.isExternalPlaybackActive
+    }
+    func nudge() {
+        guard let i = player.currentItem, i.status == .readyToPlay, !i.loadedTimeRanges.isEmpty, player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        player.playImmediately(atRate: 1)
+    }
     func play() { player.play() }
     func pause() { player.pause() }
     func stop() {
@@ -174,7 +194,8 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             switch self.mp.state {
-            case .playing: self.preferLanguage(); self.onState?(.playing)
+            // VLC says "playing" as soon as it connects, before any picture. Wait for the clock to move.
+            case .playing: self.preferLanguage(); self.onState?(self.mp.time.intValue > 0 ? .playing : .loading)
             case .paused: self.onState?(.paused)
             case .opening, .buffering: if !self.mp.isPlaying { self.onState?(.loading) }
             case .ended: self.onState?(.ended)
@@ -199,6 +220,9 @@ final class VLCEngine: NSObject, PlayerEngine, VLCMediaPlayerDelegate {
     var time: Double { Double(mp.time.intValue) / 1000 }
     var duration: Double { Double(mp.media?.length.intValue ?? 0) / 1000 }
     var isPlaying: Bool { mp.isPlaying }
+    var receiving: Bool { mp.time.intValue > 0 || (mp.media?.numberOfReadBytesOnInput ?? 0) > 0 }
+    var noPicture: Bool { false }
+    func nudge() {}
     func play() { mp.play() }
     func pause() { mp.pause() }
     func stop() { mp.stop(); mp.media = nil }

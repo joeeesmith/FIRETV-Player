@@ -180,7 +180,13 @@
     log: (level, msg) => { try { bridge('log', { level, msg: C.redact(String(msg), creds ? [creds.username, creds.password] : []) }); } catch (e) {} },
     on: (channel, fn) => { (listeners[channel] = listeners[channel] || []).push(fn); return () => { listeners[channel] = (listeners[channel] || []).filter((f) => f !== fn); }; },
     /** Opens the full-screen iPhone player. Resolves when it closes, with how far each item got. */
-    nativePlay: (payload) => bridge('play', { payload: JSON.stringify(payload) }).then((s) => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } }),
+    nativePlay: after(async (payload) => {
+      if (payload.live && creds && !HaloDemo.is(creds.server)) {
+        const a = await storeRead('account').catch(() => null);
+        payload = Object.assign({}, payload, { accountUrl: client().apiURL(), formats: (a && a.allowedFormats) || [] });
+      }
+      return bridge('play', { payload: JSON.stringify(payload) }).then((s) => { try { return JSON.parse(s || '{}'); } catch (e) { return {}; } });
+    }),
   };
 
   // ── Development builds only: opens a given screen of the demo for the App Store pictures (see .github/workflows/ios.yml) ──
