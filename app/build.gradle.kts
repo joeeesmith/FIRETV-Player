@@ -15,6 +15,9 @@ android {
         targetSdk = 34
         versionCode = versionCodeEnv
         versionName = "1.0.$versionCodeEnv"
+        // Optional: a TMDB key (GitHub secret TMDB_KEY) adds "people who liked this also liked" to recommendations.
+        val tmdbKey = (System.getenv("TMDB_KEY") ?: "").filter { it.isLetterOrDigit() || it in "._-" }
+        buildConfigField("String", "TMDB_KEY", "\"$tmdbKey\"")
     }
 
     signingConfigs {
@@ -42,6 +45,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildFeatures { buildConfig = true }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources.excludes += setOf("META-INF/*.kotlin_module", "META-INF/LICENSE*") }
 }

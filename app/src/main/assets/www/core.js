@@ -683,6 +683,10 @@
   const COUNTRY_RE = /^(uk|us|ie|de|it|es|fr|pt|nl|be|pl|ro|gr|tr|ar|al|ca|au|nz|se|no|dk|fi|br|mx|in|pk|za|ch|at|hu|cz|sk|hr|rs|bg|ru|ua|il|ex)$/;
   /** Feed health comes as { ok } or 'ok' / 'dead': known-broken copies go last, known-good ones edge ahead. */
   function healthRank(h) { return !h ? 0 : h === 'dead' || h.ok === false ? 100 : h === 'ok' || h.ok ? -0.5 : 0; }
+  // 'uhd' puts 4K copies of a channel first (for devices and TVs that can show them); 'hd' keeps HD first.
+  let picture = 'hd';
+  function setPicture(p) { picture = p === 'uhd' ? 'uhd' : 'hd'; }
+  const isUHD = (name) => /(^|[^a-z0-9])(4k|8k|uhd|2160p|3840p)(?![a-z0-9])/.test(fold(name));
   function channelIdentity(name, catName) {
     let f = fold(name).replace(/⚽/g, 'o');
     let prefix = '';
@@ -702,6 +706,10 @@
     if (q.has('uhd') || q.has('4k') || q.has('8k') || q.has('3840p') || q.has('2160p')) score = Math.max(score, 5);
     if (q.has('raw')) score = Math.max(score, 6);
     if (q.has('hevc') || q.has('h265')) score += 2; // older Firesticks can't decode HEVC smoothly
+    if (picture === 'uhd') {
+      if (isUHD(name)) score = q.has('8k') ? 0.9 : q.has('raw') ? 0.3 : 0;
+      else if (isUHD(catName) && !['hd', 'fhd', 'sd', 'lq', '1080p', '720p'].some((w) => q.has(w))) score = 0.4; // unlabelled, but listed in a 4K group
+    }
     return { base: words.join(' '), region, score, quality };
   }
   /**
@@ -1185,7 +1193,7 @@
     var catInfo = {}, folders = {};
     section.categories.forEach(function (c) {
       var f = sportFold(c.name), m = /^\s*([a-z0-9]{2,4})\s*\|/.exec(f), code = m ? m[1] : '';
-      catInfo[c.id] = { home: code ? GUIDE_HOME.test(code) : !GUIDE_FOREIGN.test(f), uk: /^(uk|gb|ie|en)$/.test(code), group: classifyLiveCategory(c.name), box: GUIDE_BOXSETS.test(f), ppv: /\bppv\b/.test(f), league: /^(uk|gb|en)$/.test(code) && !NOT_LEAGUE.test(f) ? LEAGUES.filter(function (l) { return l[3].test(f); })[0] || null : null };
+      catInfo[c.id] = { name: c.name, home: code ? GUIDE_HOME.test(code) : !GUIDE_FOREIGN.test(f), uk: /^(uk|gb|ie|en)$/.test(code), group: classifyLiveCategory(c.name), box: GUIDE_BOXSETS.test(f), ppv: /\bppv\b/.test(f), league: /^(uk|gb|en)$/.test(code) && !NOT_LEAGUE.test(f) ? LEAGUES.filter(function (l) { return l[3].test(f); })[0] || null : null };
     });
     function put(fid, key, title, number, order, it, score, plus) {
       var fo = folders[fid] || (folders[fid] = {}), k = key + (plus ? '+1' : '');
@@ -1208,7 +1216,7 @@
       if (!ci.home || /^\s*[#=*-]{2,}/.test(it.name)) return; // other countries, and "#### SPORT ####" divider rows
       var g = guideName(it.name, section.keys && section.keys[n]);
       if (!g.key || (g.code && !GUIDE_HOME.test(g.code) && (!ci.uk || COUNTRY_RE.test(g.code)))) return;
-      var score = channelIdentity(it.name, '').score, sq = squash(g.key);
+      var score = channelIdentity(it.name, ci.name || '').score, sq = squash(g.key);
       var slots = guideIndex.exact[sq] || (/^(bbc1|itv|channel4)london$/.test(sq) ? guideIndex.exact[sq.replace('london', '')] : null);
       if (ci.league) { putLeague(ci.league, it, score); return; }
       if (slots) {
@@ -1499,7 +1507,7 @@
     // filter & sections
     DEFAULT_FILTER, ContentFilter, isShown, VERDICT_TEXT, buildSection,
     // user library
-    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, Profiles, liveCapabilities, Sync, groupChannels, channelIdentity,
+    Resume, isCompleted, resumePosition, Library, emptyLibrary, Episodes, Profiles, liveCapabilities, Sync, groupChannels, channelIdentity, setPicture, isUHD,
     redact, isSports, parseXMLTV, searchGuide, expandQuery, searchChannelNames,
     liveGroups: liveGroups, guideTree: guideTree, guideLookup: guideLookup, guideDrop: guideDrop, hiddenByUser: hiddenByUser, feedIds: feedIds, classifyLiveCategory: classifyLiveCategory, splitCategoryName: splitCategoryName,
   };

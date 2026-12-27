@@ -105,6 +105,7 @@ class PlayerActivity : Activity() {
     /** "fast" starts quickest, "max" waits longest but stutters least; "balanced" is the default. */
     private var bufferLevel = "balanced"
     private var rebuffers = 0
+    private var uhdStalls = 0; private var uhdStallAt = 0L
     private var firstRebufferAt = 0L
     private var wasReady = false
     private var autoSwitchedToHls = false
@@ -371,6 +372,10 @@ class PlayerActivity : Activity() {
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) showInfo(2500) else if (seekable) showInfo(600000) }
         override fun onPlayerError(error: PlaybackException) = handleError(error)
+        /** Sound but no picture: this copy is in a video format the Firestick can't show, so use another. */
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            if (isLive && tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) tryAltFeed()
+        }
     }
 
     /**
@@ -379,6 +384,12 @@ class PlayerActivity : Activity() {
      */
     private fun onRebuffer() {
         val now = System.currentTimeMillis()
+        // A 4K copy that keeps stopping is more than this connection can carry: drop to the HD copy of the same channel.
+        if (now - uhdStallAt > 120_000L) { uhdStallAt = now; uhdStalls = 0 }
+        if (isLive && current().optBoolean("uhd") && ++uhdStalls >= 3) {
+            uhdStalls = 0
+            if (tryAltFeed(hdOnly = true)) return
+        }
         if (now - firstRebufferAt > 120_000L) { firstRebufferAt = now; rebuffers = 0 }
         rebuffers++
         if (isLive && liveFormat == "ts" && !usingFallback && !autoSwitchedToHls && rebuffers >= 2) {
@@ -459,20 +470,22 @@ class PlayerActivity : Activity() {
      * The same channel often comes in several feeds (HD, SD, 4K, other packages). When one won't play,
      * remember it as broken and switch to the next copy of the same channel.
      */
-    private fun tryAltFeed(): Boolean {
+    private fun tryAltFeed(hdOnly: Boolean = false): Boolean {
         if (!isLive) return false
         val cur = current()
         val alts = cur.optJSONArray("alts") ?: return false
         if (alts.length() == 0) return false
+        var pick = 0
+        if (hdOnly) { while (pick < alts.length() && alts.optJSONObject(pick)?.optBoolean("uhd") == true) pick++; if (pick == alts.length()) return false }
         deadIds.add(cur.optString("id")); okIds.remove(cur.optString("id"))
-        val next = alts.optJSONObject(0) ?: return false
-        val rest = JSONArray(); for (i in 1 until alts.length()) rest.put(alts.get(i))
+        val next = alts.optJSONObject(pick) ?: return false
+        val rest = JSONArray(); for (i in 0 until alts.length()) if (i != pick) rest.put(alts.get(i))
         next.put("alts", rest)
         if (!next.has("title")) next.put("title", cur.optString("title"))
         if (!next.has("subtitle")) next.put("subtitle", cur.optString("subtitle"))
         items.put(index, next)
         retries = 0; autoSwitchedToHls = false; liveFormat = intent.getStringExtra("payload")?.let { JSONObject(it).optString("format", "ts") } ?: "ts"
-        setStatus("That feed isn't working — trying another copy of this channel…", true)
+        setStatus(if (hdOnly) "4K is stopping too often on this connection. Switching to HD…" else "That feed isn't working — trying another copy of this channel…", true)
         playCurrent(0.0, false)
         return true
     }

@@ -44,6 +44,9 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>', eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.9 3.1-6 7-6s7 2.1 7 6"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.6c2.1.8 3.5 2.6 3.5 5.4"/>',
     play: '<path d="M7 4v16l13-8z" fill="currentColor"/>',
     plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="m5 12.5 4.5 4.5L19 7"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     restart: '<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v5h5"/>', list: '<path d="M4 6h12M4 12h12M4 18h8"/><path d="m17 15 4 2.5-4 2.5z" fill="currentColor"/>',
@@ -61,12 +64,12 @@
   function applyTheme(sizeOverride) {
     var t = (S && S.settings && S.settings.theme) || 'dark';
     var sz = sizeOf(sizeOverride || (S && S.settings && S.settings.size));
-    document.documentElement.className = 'theme-' + t + ' size-' + sz.id;
+    document.documentElement.className = 'theme-' + t + ' size-' + sz.id + (S && S.settings && S.settings.bold ? ' bold-text' : '') + (S && S.settings && S.settings.calm ? ' calm' : '');
     document.documentElement.style.fontSize = 'calc(100vw / ' + sz.div + ')';
   }
 
   // ───────────── State & persistence ─────────────
-  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', buffer: 'balanced', liveTab: null, liveSub: null, guideLayout: 'genre' };
+  var DEFAULTS = { filter: JSON.parse(JSON.stringify(C.DEFAULT_FILTER)), liveFormat: 'ts', autoplayNext: true, countdown: 10, autoRefreshHours: 24, teams: [], liveCat: null, theme: 'dark', size: 'standard', buffer: 'balanced', liveTab: null, liveSub: null, guideLayout: 'genre', picture: 'auto', recs: true, bold: false, calm: false };
   function loadJSON(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   var S = {
     settings: Object.assign({}, DEFAULTS, loadJSON('settings', {})),
@@ -92,7 +95,7 @@
     try { localStorage.setItem('seriesCache', JSON.stringify(S.seriesCache)); } catch (e) { localStorage.removeItem('seriesCache'); }
   }
   var libKey = function () { return C.Profiles.libKey(S.profiles.currentId); };
-  var saveLib = function () { save(libKey(), S.lib, 600); scheduleSync(); };
+  var saveLib = function () { save(libKey(), S.lib, 600); scheduleSync(); planRecs(1500); };
   var saveProfiles = function () { save('profiles', S.profiles, 100); };
   // Teams, theme and buffering are shared with your other devices when sync is on.
   var SHARED_PREFS = ['teams', 'theme', 'buffer'];
@@ -131,7 +134,7 @@
       st.last = Date.now(); localStorage.setItem('sync', JSON.stringify({ space: st.space, last: st.last }));
       if (r.changedLocal) {
         SHARED_PREFS.forEach(function (k) { var p = S.lib.prefs && S.lib.prefs[k]; if (p && JSON.stringify(p.v) !== JSON.stringify(S.settings[k])) S.settings[k] = p.v; });
-        save('settings', S.settings, 200); save(libKey(), S.lib, 600); S.teamMatches = null; applyTheme();
+        save('settings', S.settings, 200); save(libKey(), S.lib, 600); S.teamMatches = null; applyTheme(); planRecs(1500);
         if (before !== JSON.stringify([S.lib.overrides, S.settings.teams, S.settings.theme]) && typeof rebuildAll === 'function') rebuildAll();
         refreshVisibleAfterSync();
       }
@@ -171,6 +174,18 @@
   function toggleFavC(c) { var on = C.Library.toggleFavouriteChannel(S.lib, c); saveLib(); toast(on ? '♥ ' + cleanName(c.name) + ' added to Favourites' : cleanName(c.name) + ' removed from Favourites'); return on; }
   function toggleFav(kind, id, name, art) { var on = C.Library.toggleFavourite(S.lib, kind, id, name, art); saveLib(); toast(on ? '♥ Added to Favourites' : 'Removed from Favourites'); return on; }
 
+  // ───────────── 4K ─────────────
+  /** What this Firestick and TV can show, asked once per launch. */
+  function canUhd() {
+    if (!S.uhd) { try { S.uhd = (A && A.uhd && JSON.parse(A.uhd())) || {}; } catch (e) { S.uhd = {}; } }
+    return !!(S.uhd.decoder && S.uhd.screen);
+  }
+  /** Too slow for 4K by the last speed test on a film (live channels only show their own bitrate). */
+  function slowFor4k() { return S.settings.mbps > 0 && S.settings.mbps < 22; }
+  function uhdFirst() { var p = S.settings.picture; return p === 'uhd' || (p !== 'hd' && canUhd() && !slowFor4k()); }
+  function applyPicture() { C.setPicture(uhdFirst() ? 'uhd' : 'hd'); S.tabsFor = null; }
+  C.setPicture(uhdFirst() ? 'uhd' : 'hd');
+
   // ───────────── Catalogue loading (cache first, refresh in background) ─────────────
   var KIND = {
     live: { cats: 'get_live_categories', items: 'get_live_streams', norm: C.normalize.liveChannel, label: 'channels' },
@@ -198,6 +213,7 @@
       categoryOverrides: C.Library.categoryOverridesFor(S.lib, kind), lockedCategoryIds: lockedIds(kind), includeLocked: true,
     });
     if (kind === 'live') { S.epgIndex = null; S.liveCatNames = null; S.tabsFor = null; }
+    else { S.recs = null; planRecs(600); }
   }
   function rebuildAll() { ['live', 'movie', 'series'].forEach(build); }
   function stale(kind) { var r = S.raw[kind]; return !r || C.needsRefresh(r.cachedAt, S.settings.autoRefreshHours); }
@@ -213,7 +229,8 @@
         S.refreshing = false;
         if (manual) toast('Library updated');
         S.teamMatches = null;
-        renderRail(); if (!S.inDetail) render();
+        renderRail();
+        if (!S.inDetail && !S.serversOpen && !S.syncOpen && !S.whoOpen && !S.loginOpen) { var z = cur, zi = Z[cur] && Z[cur].index; render(); if (z !== 'rail' && !focusZone(z, zi)) focusZone(S.contentZone) || focusZone('rail'); }
         return;
       }
       var k = kinds[i++];
@@ -507,7 +524,7 @@
   function playLive(list, index) {
     // Keep payloads small: send a window of channels around the chosen one for ▲/▼ zapping.
     var from = Math.max(0, index - 150), to = Math.min(list.length, index + 150);
-    var feed = function (c) { return { id: c.id, number: c.number, title: cleanName(c.name), subtitle: liveCatName(c) }; };
+    var feed = function (c) { return { id: c.id, number: c.number, title: cleanName(c.name), subtitle: liveCatName(c), uhd: C.isUHD((S.sec.live.get(+c.id) || c).name) }; };
     var items = list.slice(from, to).map(function (c) {
       var x = feed(c);
       if (c.alts && c.alts.length) x.alts = c.alts.slice(0, 10).map(feed); // backups: other copies of the same channel
@@ -688,7 +705,8 @@
         ok: function (b, i) { if (i === 0) playMovie(hero, true); else if (i === 1) openMovie(hero); else { toggleFav('movie', hero.id, hero.name, hero.poster); render(); focusZone('home'); } } });
       setTimeout(function () { paintHero(cached); if (!cached) heroInfo(hero, function (d) { if (S.section === 'home') paintHero(d); }); }, 0);
     }
-    if (hero) rows.push({ title: 'More like ' + cleanName(hero.name), items: moreLike('movie', hero, 16), render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id, null, m); }, ok: function (m) { openMovie(m); } });
+    var moreRow = hero && ({ title: 'More like ' + cleanName(hero.name), items: moreLike('movie', hero, 16), render: function (m) { return posterCard(m.poster, m.name, 'movie', m.id, null, m); }, ok: function (m) { openMovie(m); } });
+    recRows().forEach(function (r) { rows.push(r); });
     rows.push({ title: 'Browse', items: [
       { go: 'live', ic: 'live', t: 'TV Guide', s: (L.items.length ? L.items.length.toLocaleString() : '…') + ' channels', hl: true },
       { go: 'matches', ic: 'ball', t: 'Match Finder', s: 'Find any game, any channel' },
@@ -697,6 +715,7 @@
     ], render: function (t) { return '<div class="tile f' + (t.hl ? ' hl' : '') + '"><div class="ic">' + icon(t.ic) + '</div><div><b>' + t.t + '</b><br><span>' + esc(t.s) + '</span></div></div>'; },
       ok: function (t) { go(t.go); } });
     if (S.teamMatches && S.teamMatches.length) rows.push(matchRow('Your teams', S.teamMatches.slice(0, 12)));
+    if (moreRow) rows.push(moreRow);
     // Continue watching: films and episodes part-way through, plus the live channels you've been watching.
     var liveCw = C.Library.recent(S.lib, 'live', 8).filter(function (r) { return Date.now() - (r.updatedAt || 0) < 3 * 86400e3; });
     var cw = C.Library.continueWatching(S.lib).concat(liveCw).sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
@@ -726,6 +745,93 @@
     rowsZone('home', box, rows, { exits: { left: 'rail' }, onRow: function (ri) { var bg = s.querySelector('.hero-bg'); if (bg) bg.classList.toggle('dim', ri > 1); } });
     S.contentZone = 'home';
     if (S.settings.teams.length && !S.teamMatches) loadTeamMatches();
+  }
+  // ───────────── Recommendations ─────────────
+  // Worked out here from this profile's history, ratings and favourites (recs.js), a moment after anything changes.
+  // TMDB, when this build has a key for it, adds what people who liked the same titles also liked.
+  var recT = null;
+  S.tmdbCache = loadJSON('tmdbCache', {}) || {}; // 'movie|key|year' → { t, l: [[title, year, vote], …] }
+  function planRecs(ms) { if (S.settings.recs === false) return; clearTimeout(recT); recT = setTimeout(makeRecs, ms); }
+  function recFind(kind, id) { return (S.sec[kind] && S.sec[kind].get(+id)) || null; }
+  function makeRecs() {
+    var M = S.sec.movie, SE = S.sec.series;
+    if (S.settings.recs === false || !M || !SE || !(M.items.length || SE.items.length)) return;
+    var shown = function (sec) { return sec.hiddenIds && sec.hiddenIds.size ? sec.items.filter(function (x) { return !sec.hiddenIds.has(x.id); }) : sec.items; };
+    var items = { movie: shown(M), series: shown(SE) };
+    var run = function () {
+      var was = recSig();
+      S.recs = Recs.recommend({ lib: S.lib, items: items, find: recFind, yearOf: yearOf, catName: catName, tmdb: S.recTmdb,
+        genre: function (k, it) { if (k === 'series') return it.genre; var v = S.vodInfo && S.vodInfo[it.id]; return v && v.genre; } });
+      S.recs.profile = S.profiles.currentId;
+      if (recSig() !== was) showRecs();
+    };
+    run();
+    if (!hasTmdb()) return;
+    var liked = Recs.seeds(S.lib, recFind).filter(function (s) { return s.w > 0.3; }).slice(0, 10), stamp = liked.map(function (s) { return s.kind + s.id; }).join() + M.items.length + '|' + SE.items.length;
+    if (!liked.length || S.recStamp === stamp || S.recBusy) return;
+    S.recBusy = true;
+    var wanted = {}, i = 0, now = Date.now(), failed = false, prof = S.profiles.currentId;
+    (function next() {
+      if (i >= liked.length || failed) {
+        Object.keys(S.tmdbCache).sort(function (a, b) { return S.tmdbCache[b].t - S.tmdbCache[a].t; }).slice(120).forEach(function (k) { delete S.tmdbCache[k]; });
+        save('tmdbCache', S.tmdbCache, 500);
+        Recs.matchTitles(wanted, items, yearOf, function (found) { S.recBusy = false; if (S.profiles.currentId !== prof) { planRecs(50); return; } S.recTmdb = found; if (!failed) S.recStamp = stamp; run(); });
+        return;
+      }
+      var s = liked[i++], y = (s.item && yearOf(s.item)) || 0, k = s.kind + '|' + Recs.parseTitle(s.name).key + '|' + y, hit = S.tmdbCache[k], sk = s.kind + '|' + s.id;
+      if (hit && now - hit.t < 14 * 86400e3) { wanted[sk] = hit.l; next(); return; }
+      Recs.tmdbSimilar(tmdbGet, s.kind, s.name, y).then(function (l) { S.tmdbCache[k] = { t: now, l: l }; wanted[sk] = l; }, function () { failed = true; }).then(next);
+    })();
+  }
+  function hasTmdb() { return !!(A && A.hasTmdb && A.hasTmdb()); }
+  function tmdbGet(path) { return nativeCall('tmdb', path).then(function (r) { if (!r || r.status !== 200) throw new Error('TMDB ' + (r && r.status)); return JSON.parse(r.body); }); }
+  function recSig() { return S.recs ? S.recs.mix.map(function (x) { return x.kind + x.it.id; }).join() + S.recs.because.map(function (b) { return b.seed.kind + b.seed.id + b.items.length; }).join() : ''; }
+  /** Put new picks on Home, but never while someone is part-way down the page: they'll appear next time it's opened. */
+  function showRecs() {
+    S.recNew = true;
+    if (S.section !== 'home' || S.inDetail || S.loginOpen || S.serversOpen || S.syncOpen || S.whoOpen) return;
+    if (cur === 'rail') render(); else if (cur === 'home' && Z.home && Z.home.index === 0) { render(); focusZone('home', 0); } else return;
+    S.recNew = false;
+  }
+  function openRec(x) { if (x.kind === 'movie') openMovie(x.it); else openSeries(x.it); }
+  function recCard(x) { return posterCard(x.kind === 'movie' ? x.it.poster : x.it.cover, x.it.name, x.kind, x.it.id, null, x.it).replace('<div class="cap">', '<div class="cap"><small>' + (x.kind === 'movie' ? 'Film' : 'Series') + '</small><br>'); }
+  function recMenu(x) {
+    sheet(cleanName(x.it.name), [
+      { l: 'Open', run: function () { openRec(x); } },
+      { l: 'Not for me', run: function () {
+        Recs.setDismissed(S.lib, x.kind, x.it.id); saveLib(); makeRecs(); toast('Won’t suggest that again');
+        if (S.section === 'home') { var i = Z.home ? Z.home.index : 0; render(); focusZone('home', i); }
+      } },
+      { l: 'Cancel', run: function () {} },
+    ]);
+  }
+  function recRows() {
+    var r = S.recs; if (!r || S.settings.recs === false || r.profile !== S.profiles.currentId) return [];
+    var row = function (title, items, note) { return { title: title, see: note, items: items, render: recCard, ok: openRec, menu: recMenu }; };
+    var out = [];
+    if (r.mix.length >= 4) out.push(row(r.personal ? 'Recommended for you' : 'Highly rated', r.mix, r.personal ? '' : 'Watch or rate a few titles and this becomes yours'));
+    r.because.forEach(function (b) { out.push(row('Because you ' + (b.seed.stars ? 'rated ' + cleanTitle(b.seed.name) + ' ' + '★'.repeat(b.seed.stars) : 'watched ' + cleanTitle(b.seed.name)), b.items)); });
+    return out;
+  }
+  function cleanTitle(n) { return Recs.parseTitle(n).title || cleanName(n); }
+
+  // ── Star ratings ──
+  function rateBtn(kind, id) { var r = Recs.rating(S.lib, kind, id); return { ic: 'star', label: r ? 'Your rating: ' + '★'.repeat(r) : 'Rate this ' + (kind === 'movie' ? 'film' : 'series'), on: !!r, a: 'rate' }; }
+  var STAR_WORDS = ['', 'Hated it', 'Not for me', 'It was OK', 'Really good', 'Loved it'];
+  function openRate(kind, it, done) {
+    var had = Recs.rating(S.lib, kind, it.id), bg = $('#overlay'), box = document.createElement('div'), back = Z[cur] && Z[cur].index, from = cur;
+    box.className = 'sheet-bg rate-bg';
+    box.innerHTML = '<div class="sheet"><div class="sheet-t"><b>Rate ' + esc(cleanTitle(it.name)) + '</b></div><div class="stars">' + [1, 2, 3, 4, 5].map(function () { return '<div class="st">' + icon('star') + '</div>'; }).join('') + '</div><div class="st-w"></div>' +
+      (had ? '<div class="sheet-b">Remove my rating</div>' : '') + '<div class="sheet-p">Press left or right, then OK. Your ratings shape what’s recommended to you.</div></div>';
+    bg.appendChild(box);
+    function close() { box.remove(); delete Z.stars; delete Z.unrate; focusZone(from, back); }
+    S.backStack.push(close);
+    function set(n) { Recs.setRating(S.lib, kind, it, n); saveLib(); S.backStack.pop(); close(); done(); toast(n ? 'Rated ' + '★'.repeat(n) + '. ' + (n > 3 ? 'You’ll see more like this.' : n < 3 ? 'You’ll see less like this.' : '') : 'Rating removed'); }
+    var st = [].slice.call(box.querySelectorAll('.st')), un = box.querySelector('.sheet-b');
+    listZone('stars', st, { horizontal: true, index: (had || 4) - 1, exits: { down: un ? 'unrate' : null },
+      onFocus: function (i) { st.forEach(function (e, k) { e.classList.toggle('lit', k <= i); }); box.querySelector('.st-w').textContent = STAR_WORDS[i + 1]; }, ok: function (i) { set(i + 1); } });
+    if (un) listZone('unrate', [un], { exits: { up: 'stars' }, ok: function () { set(0); } });
+    focusZone('stars');
   }
   function greeting() { var h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
   function accountLine() {
@@ -770,6 +876,14 @@
     var ov = openOverlay('<div class="sheet-bg"><div class="sheet"><div class="sheet-t">' + (img(c.logo) ? '<div class="logo">' + img(c.logo) + '</div>' : '') + '<b>' + esc(cleanName(c.name)) + '</b></div>' + items.map(function (x) { return '<div class="sheet-b">' + esc(x.l) + '</div>'; }).join('') + '</div></div>');
     ov.classList.add('clear');
     listZone('sheet', [].slice.call(ov.querySelectorAll('.sheet-b')), { exits: {}, ok: function (i) { closeOverlay(); ov.classList.remove('clear'); items[i].run(); } });
+    S.backStack.push((function (prev) { return function () { ov.classList.remove('clear'); prev(); }; })(S.backStack.pop()));
+    focusZone('sheet', 0);
+  }
+  /** A small pop-up list of actions. */
+  function sheet(title, items) {
+    var ov = openOverlay('<div class="sheet-bg"><div class="sheet"><div class="sheet-t"><b>' + esc(title) + '</b></div>' + items.map(function (x) { return '<div class="sheet-b">' + esc(x.l) + '</div>'; }).join('') + '</div></div>');
+    ov.classList.add('clear');
+    listZone('sheet', [].slice.call(ov.querySelectorAll('.sheet-b')), { exits: {}, ok: function (i) { closeOverlay(); items[i].run(); } });
     S.backStack.push((function (prev) { return function () { ov.classList.remove('clear'); prev(); }; })(S.backStack.pop()));
     focusZone('sheet', 0);
   }
@@ -1128,10 +1242,12 @@
         } });
     }
     var specials = [{ id: '_new', name: '✦  Recently added' }, { id: '_rel', name: '★  New releases ' + new Date().getFullYear() + '–' + (new Date().getFullYear() + 1) }, { id: '_fav', name: '♥  Favourites' }, { id: '_all', name: '▦  All ' + label.toLowerCase() }];
+    if (S.settings.recs !== false && S.recs && S.recs[kind].length >= 4) specials.splice(1, 0, { id: '_rec', name: '✩  ' + (S.recs.personal ? 'Recommended for you' : 'Highly rated') });
     if (kind === 'movie') specials.splice(1, 0, { id: '_watch', name: '⟲  Continue watching' });
     var cats = specials.concat(sec.categories.map(function (c) { return { id: c.id, name: c.name, count: c.count }; }));
     var key = kind + 'Cat';
     var sel = S.settings[key] || '_new';
+    if (sel === '_rec' && !specials.some(function (x) { return x.id === '_rec'; })) sel = '_new';
     if (sel === '_new' && !sec.recentlyAdded(2).length) sel = '_all';
     var px = remPx() / 10;
     var catZone = vzone('cats', catEl, {
@@ -1145,6 +1261,7 @@
     function list(id) {
       if (id === '_new') return sec.recentlyAdded(400);
       if (id === '_rel') return newReleases(sec);
+      if (id === '_rec') return (S.recs && S.recs[kind]) || [];
       if (id === '_fav') return C.Library.favourites(S.lib, kind).map(function (f) { return sec.get(+f.id); }).filter(Boolean);
       if (id === '_watch') return C.Library.continueWatching(S.lib, 60).filter(function (r) { return r.kind === 'movie'; }).map(function (r) { return sec.get(+r.id); }).filter(Boolean);
       if (id === '_all') return sec.items;
@@ -1159,7 +1276,7 @@
     function show() {
       var base = list(sel), so = S.settings[sortKey] || 'added', mr = S.settings[rateKey] || 0;
       // Your own lists keep their order unless you pick a sort; everything else uses the chosen sort.
-      items = sel === '_watch' ? base : sortFilter(base, sel === '_rel' && so === 'added' ? 'year' : so, mr);
+      items = sel === '_watch' || (sel === '_rec' && !mr && so === 'added') ? base : sortFilter(base, sel === '_rel' && so === 'added' ? 'year' : so, mr);
       if (Z.vbar) paintBar();
       if (!items.length) { delete Z.grid; emptyMsg(gridEl, 'heart', 'Nothing here yet', sel === '_fav' ? 'Press and hold OK on a title to add it to Favourites.' : mr ? 'Nothing rated ' + mr + '+ here. Change the rating filter above.' : ''); return; }
       vzone('grid', gridEl, {
@@ -1187,6 +1304,7 @@
       ov.classList.add('hidden'); ov.innerHTML = ''; S.inDetail = false; S.refreshDetail = null;
       Z = saved; if (onClose) onClose();
       if (prevZone && Z[prevZone]) { if (Z[prevZone].refreshItem && prevIdx != null) Z[prevZone].refreshItem(prevIdx); focusZone(prevZone, prevIdx); }
+      if (S.recNew) showRecs();
     });
     return ov;
   }
@@ -1205,12 +1323,12 @@
         tags: pos ? [dur(pos) + ' watched'] : [], plot: d ? (d.plot || '') : 'Loading…' });
       setHeroBg(bg, d && d.backdrop, m.poster);
       var btns = pos ? [{ ic: 'play', label: 'Resume ' + dur(pos), play: true, a: 'resume' }, { ic: 'restart', label: 'Start over', a: 'start' }] : [{ ic: 'play', label: 'Play', play: true, a: 'start' }];
-      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' });
+      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' }, rateBtn('movie', m.id));
       var bEl = $('.hero-btns', ov); bEl.innerHTML = btns.map(roundBtn).join('');
       var els = [].slice.call(bEl.children);
       var keep = !first && Z.dbtn ? Math.min(Z.dbtn.index, els.length - 1) : 0;
       listZone('dbtn', els, { horizontal: true, index: keep, exits: { down: similar.length ? 'drows' : null },
-        ok: function (i) { var x = btns[i].a; if (x === 'resume') playMovie(m, true); else if (x === 'start') playMovie(m, false); else { toggleFav('movie', m.id, m.name, m.poster); paint(); } } });
+        ok: function (i) { var x = btns[i].a; if (x === 'resume') playMovie(m, true); else if (x === 'start') playMovie(m, false); else if (x === 'rate') openRate('movie', m, paint); else { toggleFav('movie', m.id, m.name, m.poster); paint(); } } });
       if (!Z.drows && similar.length) {
         rowsZone('drows', $('.drows', ov), [{ title: 'More Like This', see: similar.length + ' titles', items: similar, render: function (x) { return posterCard(x.poster, x.name, 'movie', x.id, null, x); }, ok: function (x) { openMovie(x); } }],
           { exits: { up: function () { $('.detail2', ov).classList.remove('down'); return 'dbtn'; } }, onRow: function () { $('.detail2', ov).classList.add('down'); } });
@@ -1244,7 +1362,7 @@
       var btns = [];
       if (sugg) btns.push({ ic: 'play', play: true, a: 'play', label: (resume ? 'Resume' : sugg.id === d.episodes[0].id ? 'Play' : 'Continue') + ' S' + sugg.season + ' E' + sugg.number });
       if (d && seasons.length) btns.push({ ic: 'list', a: 'eps', label: 'Episodes' });
-      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' });
+      btns.push({ ic: fav ? 'check' : 'plus', label: fav ? 'In Favourites' : 'Add to Favourites', on: fav, a: 'fav' }, rateBtn('series', s.id));
       var bEl = $('.hero-btns', ov); bEl.innerHTML = btns.map(roundBtn).join('');
       var els = [].slice.call(bEl.children);
       var keepB = Z.dbtn ? Math.min(Z.dbtn.index, els.length - 1) : 0;
@@ -1264,6 +1382,7 @@
           var x = btns[i].a;
           if (x === 'play') playEpisodes(s, d, sugg, true);
           else if (x === 'eps') { focusZone('drows'); var k = rows.findIndex(function (r) { return /episodes/.test(r.title); }); if (k >= 0) { Z.drows.index = k; focusZone('drows'); } }
+          else if (x === 'rate') openRate('series', s, function () { paint(true); focusZone('dbtn'); });
           else { toggleFav('series', s.id, s.name, s.cover); paint(true); focusZone('dbtn'); }
         } });
       if (!keepZone) focusZone('dbtn', 0);
@@ -1296,7 +1415,7 @@
     if (ev.streams) return ev.streams;
     var idx = streamsByEpg(), accepted = new Set((S.settings.filter.languages || []).map(function (x) { return x.toUpperCase(); })), seen = {}, out = [];
     ev.channels.forEach(function (ch) { (idx[ch] || []).forEach(function (st) { if (!seen[st.id]) { seen[st.id] = 1; out.push(st); } }); });
-    function score(st) { var t = langTag(st), sc = accepted.has(t) ? 0 : 10; if (/ᴴᴰ|\bHD\b|FHD|4K|ᵁᴴᴰ/i.test(st.name)) sc -= 2; if (/\b(SD|LQ)\b/i.test(st.name)) sc += 2; return sc; }
+    function score(st) { var t = langTag(st), sc = accepted.has(t) ? 0 : 10; if (/ᴴᴰ|\bHD\b|FHD|4K|ᵁᴴᴰ/i.test(st.name)) sc -= 2; if (uhdFirst() && C.isUHD(st.name)) sc -= 1; if (/\b(SD|LQ)\b/i.test(st.name)) sc += 2; return sc; }
     return out.sort(function (a, b) { return score(a) - score(b) || a.name.localeCompare(b.name); });
   }
   function guideSearch(q, days, matchesOnly, limit) {
@@ -1444,38 +1563,77 @@
     var acc = S.account || {}, conn = A && A.connection() ? JSON.parse(A.connection()) : null;
     var cons = acc.maxConnections ? '  ·  ' + (acc.activeConnections || 0) + ' of ' + acc.maxConnections + ' connection' + (acc.maxConnections === 1 ? '' : 's') + ' in use' : '';
     var nb = S.servers ? S.servers.length - 1 : 0;
-    var items = [
-      { l: 'Account', d: (conn ? conn.username : '') + cons, v: acc.status || '' },
-      { l: 'Profiles', d: S.profiles.list.map(function (x) { return x.name; }).join(', ') + '  ·  each person has their own favourites, Continue Watching and teams', v: 'Manage', act: function () { whoIsWatching(true); } },
-      { l: 'Ask "Who\'s watching?" at start', d: 'Only when there\'s more than one profile', v: S.profiles.ask !== false ? 'On' : 'Off', act: function () { S.profiles.ask = S.profiles.ask === false; saveProfiles(); } },
-      { l: 'Sync devices', d: !C.Sync.configured() ? 'Not available in this version' : S.sync2.space ? (S.sync2.error ? S.sync2.error : S.sync2.last ? 'Synced ' + agoText(S.sync2.last) + '. Favourites, Continue Watching and teams match your Mac.' : 'On') : 'Keep favourites, Continue Watching and teams the same as your Mac', v: S.sync2.space ? 'On' : 'Set up', act: openSync },
-      { l: 'Server addresses', d: nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.', v: nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add', act: openServers },
-      { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { S.settings.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
-      { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick can download from your provider (about 10 seconds)', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
-      { l: 'TV guide layout', d: 'By category: Entertainment, News, Sport… then BBC, ITV, Sky. Or your provider’s own groups.', v: S.settings.guideLayout === 'provider' ? 'Provider’s groups' : 'By category', act: function () { S.settings.guideLayout = S.settings.guideLayout === 'provider' ? 'genre' : 'provider'; S.settings.liveTab = S.settings.liveSub = null; S.tabsFor = null; saveSettings(); } },
-      { l: 'Screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(S.settings.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); S.settings.size = ids[(ids.indexOf(sizeOf(S.settings.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
-      { l: 'Appearance', d: 'Dark, light or greyscale', v: { dark: 'Dark', light: 'Light', grey: 'Greyscale' }[S.settings.theme || 'dark'], act: function () { var order = ['dark', 'light', 'grey']; S.settings.theme = order[(order.indexOf(S.settings.theme || 'dark') + 1) % 3]; saveSettings(); applyTheme(); } },
-      { l: 'Refresh library now', d: S.raw.live ? 'Last updated ' + ago(S.raw.live.cachedAt) : '', v: S.refreshing ? 'Updating…' : '', act: function () { refreshAll(true); } },
-      { l: 'English only', d: 'Hide channels, films and series labelled as other languages', v: f.enabled ? 'On' : 'Off', act: function () { f.enabled = !f.enabled; applyFilter(); } },
-      { l: 'Always show sports channels', d: 'Keep every sports channel in Live TV, whatever the language', v: f.alwaysShowSports !== false ? 'On' : 'Off', act: function () { f.alwaysShowSports = f.alwaysShowSports === false; applyFilter(); } },
-      { l: 'Show unlabelled groups', d: 'e.g. NETFLIX, DISNEY+, HBO MAX — usually English', v: f.showUnlabelled !== false ? 'On' : 'Off', act: function () { f.showUnlabelled = f.showUnlabelled === false; applyFilter(); } },
-      { l: 'Live stream format', d: 'If a channel fails, the other format is tried automatically', v: S.settings.liveFormat === 'ts' ? 'MPEG-TS' : 'HLS', act: function () { S.settings.liveFormat = S.settings.liveFormat === 'ts' ? 'm3u8' : 'ts'; saveSettings(); } },
-      { l: 'Autoplay next episode', d: '', v: S.settings.autoplayNext ? 'On' : 'Off', act: function () { S.settings.autoplayNext = !S.settings.autoplayNext; saveSettings(); } },
-      { l: 'Update TV guide', d: 'Used by Match Finder (refreshes itself every 6 hours)', v: '', act: function () { toast('Updating TV guide…'); fetch('/guide/refresh').then(function (r) { return r.json(); }).then(function (j) { toast(j.error ? (j.error.message || 'Failed') : 'TV guide updated'); S.teamMatches = null; }); } },
-      { l: 'Clear history', d: S.lib.history.length + ' items', v: '', act: function () { S.lib.removed = S.lib.removed || {}; S.lib.history.forEach(function (r) { S.lib.removed['h|' + r.kind + '|' + r.id] = Date.now(); }); S.lib.history = []; S.lib.lastEpisodeBySeries = {}; saveLib(); toast('History cleared'); } },
-      { l: 'Reset hidden/shown corrections', d: Object.keys(S.lib.overrides).length + ' corrections', v: '', act: function () { S.lib.overrides = {}; saveLib(); rebuildAll(); toast('Reset'); } },
-      { l: 'Check for updates', d: S.upd && S.upd.available ? 'Version ' + S.upd.latest + ' is ready to install' : 'You have version ' + (A ? A.version() : '') + '. New versions install from here, no Downloader needed.', v: S.upd && S.upd.busy ? S.upd.busy : S.upd && S.upd.available ? 'Update' : 'Check', act: function () { if (S.upd && S.upd.available) setTimeout(offerUpdate, 0); else setTimeout(function () { checkUpdate(true); }, 0); } },
-      { l: 'Sign out', d: 'Removes your login from this device', v: '', act: signOut },
-      { l: 'About', d: 'IPTV Player ' + (A ? A.version() : '') + ' — media player only; no content is included.', v: '' },
+    var onOff = function (v) { return v ? 'On' : 'Off'; }, set = S.settings, rated = Recs.ratings(S.lib).length, sticks4k = canUhd();
+    var picD = set.picture === 'uhd' ? 'Always plays the 4K copy of a channel first, if there is one' + (sticks4k ? '' : '. This Firestick or TV may not show it') :
+      set.picture === 'hd' ? 'Plays HD first. Best if 4K channels buffer' :
+      !sticks4k ? 'Plays HD first, because this ' + (S.uhd.decoder ? 'TV' : 'Firestick') + ' doesn’t show 4K' : slowFor4k() ? 'Plays HD first, because your speed test was below 22 Mbps' : 'Your Firestick and TV show 4K, so 4K copies play first. Drops to HD if one keeps stopping';
+    var groups = [
+      { t: 'Account and login', ic: 'user', items: [
+        { k: 'login', l: 'Server, username and password', d: conn ? conn.server.replace(/^https?:\/\//, '') + '  ·  ' + conn.username : 'Not signed in', v: 'Change', act: openLogin },
+        { k: 'account', l: 'Account', d: '', v: acc.status || '' },
+        { k: 'servers', l: 'Backup server addresses', d: '', v: 'Add', act: openServers },
+        { l: 'Sign out', d: 'Removes your login from this Firestick', v: '', act: signOut },
+      ] },
+      { t: 'Picture and playback', ic: 'live', items: [
+        { l: 'Picture quality', d: picD, v: { uhd: '4K first', hd: 'HD first' }[set.picture] || 'Automatic', act: function () { set.picture = { auto: 'uhd', uhd: 'hd' }[set.picture || 'auto'] || 'auto'; saveSettings(); applyPicture(); } },
+        { l: 'Buffering protection', d: BUFFERS[bufIdx()].d, v: BUFFERS[bufIdx()].label, act: function () { set.buffer = BUFFERS[(bufIdx() + 1) % BUFFERS.length].id; saveSettings(); } },
+        { l: 'Test connection speed', d: S.speed ? S.speed.d : 'Checks how fast your Firestick downloads from your provider. Takes about 10 seconds', v: S.speed ? S.speed.v : 'Run test', act: runSpeedTest },
+        { l: 'Autoplay next episode', d: 'Starts the next one when the credits roll', v: onOff(set.autoplayNext), act: function () { set.autoplayNext = !set.autoplayNext; saveSettings(); } },
+        { l: 'Live stream format', d: 'If a channel fails, the other format is tried automatically', v: set.liveFormat === 'ts' ? 'MPEG-TS' : 'HLS', act: function () { set.liveFormat = set.liveFormat === 'ts' ? 'm3u8' : 'ts'; saveSettings(); } },
+      ] },
+      { t: 'Channels and TV guide', ic: 'list', items: [
+        { l: 'Guide layout', d: 'Entertainment, News, Sport and so on, or the groups your provider uses', v: set.guideLayout === 'provider' ? 'Provider’s groups' : 'By category', act: function () { set.guideLayout = set.guideLayout === 'provider' ? 'genre' : 'provider'; set.liveTab = set.liveSub = null; S.tabsFor = null; saveSettings(); } },
+        { l: 'English only', d: 'Hides channels, films and series labelled as other languages', v: onOff(f.enabled), act: function () { f.enabled = !f.enabled; applyFilter(); } },
+        { l: 'Always show sports channels', d: 'Keeps every sports channel, whatever the language', v: onOff(f.alwaysShowSports !== false), act: function () { f.alwaysShowSports = f.alwaysShowSports === false; applyFilter(); } },
+        { l: 'Show unlabelled groups', d: 'Such as NETFLIX, DISNEY+ and HBO MAX. Usually English', v: onOff(f.showUnlabelled !== false), act: function () { f.showUnlabelled = f.showUnlabelled === false; applyFilter(); } },
+        { l: 'Refresh channels, films and series', d: S.raw.live ? 'Last updated ' + ago(S.raw.live.cachedAt) : '', v: S.refreshing ? 'Updating…' : 'Refresh', act: function () { refreshAll(true); } },
+        { l: 'Update TV guide', d: 'Used by Match Finder. Refreshes itself every 6 hours', v: 'Update', act: function () { toast('Updating TV guide…'); fetch('/guide/refresh').then(function (r) { return r.json(); }).then(function (j) { toast(j.error ? (j.error.message || 'Failed') : 'TV guide updated'); S.teamMatches = null; }); } },
+        { l: 'Reset hidden and shown channels', d: Object.keys(S.lib.overrides).length + ' changes made by you', v: 'Reset', act: function () { S.lib.overrides = {}; S.lib.overridesAt = Date.now(); saveLib(); rebuildAll(); toast('Reset'); } },
+      ] },
+      { t: 'Recommendations and history', ic: 'star', items: [
+        { l: 'Recommended for you', d: 'Suggests films and series from what this profile watches and rates' + (hasTmdb() ? '. Looks titles up on TMDB' : ''), v: onOff(set.recs !== false), act: function () { set.recs = set.recs === false; saveSettings(); S.recs = null; planRecs(50); } },
+        { l: 'Clear my ratings', d: rated ? rated + ' title' + (rated === 1 ? '' : 's') + ' rated' : 'Rate a film or series from its page', v: rated ? 'Clear' : '', act: function () { if (!rated) return; twice('ratings', 'Press OK again to clear your ratings', function () { Recs.clearRatings(S.lib); S.recs = null; saveLib(); toast('Ratings cleared'); }); } },
+        { l: 'Clear watch history', d: S.lib.history.length + ' items', v: S.lib.history.length ? 'Clear' : '', act: function () { if (!S.lib.history.length) return; twice('history', 'Press OK again to clear your history', function () { S.lib.removed = S.lib.removed || {}; S.lib.history.forEach(function (r) { S.lib.removed['h|' + r.kind + '|' + r.id] = Date.now(); }); S.lib.history = []; S.lib.lastEpisodeBySeries = {}; S.recs = null; saveLib(); toast('History cleared'); }); } },
+      ] },
+      { t: 'Accessibility', ic: 'eye', items: [
+        { l: 'Text and screen size', d: 'Compact, Standard, Large or Binoculars (extra large)', v: sizeOf(set.size).label, act: function () { var ids = SIZES.map(function (x) { return x.id; }); set.size = ids[(ids.indexOf(sizeOf(set.size).id) + 1) % ids.length]; saveSettings(); applyTheme(); renderRail(); } },
+        { l: 'Colours', d: 'Dark, light or greyscale', v: { dark: 'Dark', light: 'Light', grey: 'Greyscale' }[set.theme || 'dark'], act: function () { var order = ['dark', 'light', 'grey']; set.theme = order[(order.indexOf(set.theme || 'dark') + 1) % 3]; saveSettings(); applyTheme(); } },
+        { l: 'Bold text', d: 'Heavier, brighter writing that’s easier to read from the sofa', v: onOff(set.bold), act: function () { set.bold = !set.bold; saveSettings(); applyTheme(); } },
+        { l: 'Reduce movement', d: 'Turns off sliding and zooming', v: onOff(set.calm), act: function () { set.calm = !set.calm; saveSettings(); applyTheme(); } },
+      ] },
+      { t: 'Profiles and devices', ic: 'users', items: [
+        { l: 'Profiles', d: S.profiles.list.map(function (x) { return x.name; }).join(', ') + '. Each has its own favourites, history and recommendations', v: 'Manage', act: function () { whoIsWatching(true); } },
+        { l: 'Ask who’s watching at start', d: 'Only when there’s more than one profile', v: onOff(S.profiles.ask !== false), act: function () { S.profiles.ask = S.profiles.ask === false; saveProfiles(); } },
+        { l: 'Sync devices', d: !C.Sync.configured() ? 'Not available in this version' : S.sync2.space ? (S.sync2.error ? S.sync2.error : S.sync2.last ? 'Synced ' + agoText(S.sync2.last) + '. Favourites, history and teams match your other devices' : 'On') : 'Keeps favourites, history and teams the same on all your devices', v: S.sync2.space ? 'On' : 'Set up', plain: true, act: openSync },
+      ] },
+      { t: 'Updates and about', ic: 'info', items: [
+        { l: 'Check for updates', d: S.upd && S.upd.available ? 'Version ' + S.upd.latest + ' is ready to install' : 'You have version ' + (A ? A.version() : '') + '. New versions install from here, no Downloader needed', v: S.upd && S.upd.busy ? S.upd.busy : S.upd && S.upd.available ? 'Update' : 'Check', act: function () { if (S.upd && S.upd.available) setTimeout(offerUpdate, 0); else setTimeout(function () { checkUpdate(true); }, 0); } },
+        { l: 'About Halo Play', d: 'A media player only. No channels, films or series are included', v: A ? A.version() : '' },
+      ].concat(hasTmdb() ? [{ l: 'Film and series suggestions', d: 'This product uses the TMDB API but is not endorsed or certified by TMDB. themoviedb.org', v: 'TMDB', tmdb: true }] : []) },
     ];
-    var list = document.createElement('div'); list.className = 'form'; list.style.cssText = 'margin-top:2rem;overflow:hidden;flex:1;padding:.6rem'; s.appendChild(list);
-    list.innerHTML = items.map(function (it) { return '<div class="setting f"><div class="l"><b>' + esc(it.l) + '</b>' + (it.d ? '<small>' + esc(it.d) + '</small>' : '') + '</div><div class="v">' + esc(it.v) + '</div></div>'; }).join('');
-    var els = [].slice.call(list.children);
-    listZone('settings', els, { index: Z.settings ? Z.settings.index : 0, exits: { left: 'rail' },
-      scroll: function (e) { list.scrollTop = Math.max(0, e.offsetTop - list.clientHeight * 0.4); },
-      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings' && !S.serversOpen && !S.syncOpen && !S.whoOpen) { render(); focusZone('settings', i); } } } });
+    var items = [], starts = [];
+    groups.forEach(function (g, gi) { starts.push(items.length); g.items.forEach(function (it) { it.g = gi; items.push(it); }); });
+    var wrap = document.createElement('div'); wrap.className = 'setwrap'; s.appendChild(wrap);
+    var value = function (it) { return it.v === 'On' && !it.plain ? '<span class="sw on"><i></i></span><em>On</em>' : it.v === 'Off' && !it.plain ? '<span class="sw"><i></i></span><em>Off</em>' : it.tmdb ? '<img class="tmdb" alt="TMDB" src="' + TMDB_LOGO + '" onerror="this.outerHTML=\'TMDB\'">' : esc(it.v); };
+    wrap.innerHTML = '<div class="setnav">' + groups.map(function (g) { return '<div class="sn f">' + icon(g.ic) + '<span>' + esc(g.t) + '</span></div>'; }).join('') + '</div><div class="setlist">' +
+      groups.map(function (g) { return '<section><h2>' + esc(g.t) + '</h2><div class="sbox">' + g.items.map(function (it) {
+        return '<div class="setting f' + (it.act ? '' : ' info') + '"' + (it.k ? ' data-k="' + it.k + '"' : '') + '><div class="l"><b>' + esc(it.l) + '</b>' + (it.d || it.k ? '<small>' + esc(it.d) + '</small>' : '') + '</div><div class="v">' + value(it) + '</div></div>';
+      }).join('') + '</div></section>'; }).join('') + '</div>';
+    patchSettingsRows();
+    var list = wrap.querySelector('.setlist'), els = [].slice.call(list.querySelectorAll('.setting')), navs = [].slice.call(wrap.querySelectorAll('.sn'));
+    function mark(g) { navs.forEach(function (e, k) { e.classList.toggle('sel', k === g); }); }
+    listZone('settings', els, { index: Z.settings ? Z.settings.index : 0, exits: { left: function () { if (sizeOf(S.settings.size).id === 'binoculars') return 'rail'; Z.setnav.index = items[Z.settings.index].g; return 'setnav'; } },
+      scroll: function (e) { var top = e.offsetTop; list.scrollTop = Math.max(0, top - list.clientHeight * 0.42); mark(items[els.indexOf(e)].g); },
+      ok: function (i) { var it = items[i]; if (it.act) { it.act(); if (S.section === 'settings' && !S.serversOpen && !S.syncOpen && !S.whoOpen && !S.loginOpen) { render(); focusZone('settings', i); } } } });
+    var into = function (g) { return function () { var g2 = Z.setnav.index; if (items[Z.settings.index].g !== g2) Z.settings.index = starts[g2]; return 'settings'; }; };
+    listZone('setnav', navs, { exits: { left: 'rail', right: into() }, ok: function () { focusZone(into()()); },
+      onFocus: function (g) { mark(g); var h = els[starts[g]].parentNode.parentNode; list.scrollTop = Math.max(0, h.offsetTop); } });
+    mark(items[Math.min(Z.settings.index, items.length - 1)].g);
     S.contentZone = 'settings';
   }
+  var TMDB_LOGO = 'https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg';
+  /** Things that can't be undone need a second press. */
+  function twice(what, msg, run) { if (S.armed === what) { S.armed = null; run(); return; } S.armed = what; toast(msg); setTimeout(function () { if (S.armed === what) S.armed = null; }, 3500); }
   function applyFilter() { saveSettings(); rebuildAll(); renderRail(); toast('Filter updated'); }
   function signOut() {
     if (!confirmSignOut) { confirmSignOut = true; toast('Press OK again to sign out'); setTimeout(function () { confirmSignOut = false; }, 3000); return; }
@@ -1545,6 +1703,7 @@
         else if (m < 20) d = 'OK for HD, tight for 4K or busy evenings. Buffering protection: Maximum will help.';
         else d = 'Plenty for HD and 4K. Any buffering is most likely your provider’s server, especially at busy times.';
         S.speed = { v: v, d: d };
+        if (r.kind === 'movie') { S.settings.mbps = Math.round(m * 10) / 10; saveSettings(); applyPicture(); }
       }
       if (S.section === 'settings') { var i = Z.settings && Z.settings.index; render(); focusZone('settings', i); }
     });
@@ -1627,17 +1786,10 @@
   /** Updates the Account and Server rows in place, so focus doesn't jump while you're moving through Settings. */
   function patchSettingsRows() {
     var acc = S.account || {}, conn = A && A.connection() ? JSON.parse(A.connection()) : null, nb = S.servers ? S.servers.length - 1 : 0;
-    [].slice.call(document.querySelectorAll('.setting')).forEach(function (row) {
-      var b = row.querySelector('.l b'), sm = row.querySelector('.l small'), v = row.querySelector('.v');
-      if (!b) return;
-      if (b.textContent === 'Account') {
-        if (sm) sm.textContent = (conn ? conn.username : '') + (acc.maxConnections ? '  ·  ' + (acc.activeConnections || 0) + ' of ' + acc.maxConnections + ' connection' + (acc.maxConnections === 1 ? '' : 's') + ' in use' : '');
-        if (v) v.textContent = acc.status || '';
-      } else if (b.textContent === 'Server addresses' && v) {
-        v.textContent = nb ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add';
-        if (sm) sm.textContent = nb ? 'Main address + ' + nb + ' backup' + (nb === 1 ? '' : 's') + '. Switches automatically if one fails.' : 'Add backup addresses from your provider. The app switches if one is slow or down.';
-      }
-    });
+    var put = function (k, d, v) { var row = document.querySelector('.setting[data-k="' + k + '"]'); if (!row) return; row.querySelector('small').textContent = d; row.querySelector('.v').textContent = v; };
+    var until = acc.expiresAt ? 'Runs until ' + new Date(acc.expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    put('account', [until, acc.maxConnections ? (acc.activeConnections || 0) + ' of ' + acc.maxConnections + ' connection' + (acc.maxConnections === 1 ? '' : 's') + ' in use' : ''].filter(Boolean).join('  ·  ') || (conn ? conn.username : ''), acc.status || '');
+    put('servers', nb > 0 ? 'Switches to a backup by itself if your main address fails' : 'The app switches to a backup if your main address is slow or down', nb > 0 ? nb + ' backup' + (nb === 1 ? '' : 's') : 'Add');
   }
 
   // ───────────── Profiles ("Who's watching?") ─────────────
@@ -1742,6 +1894,51 @@
   }
 
   /** Server addresses: the main one plus up to 3 backups; times them and switches to the fastest on request. */
+  /**
+   * Change the server address, username or password without signing out. The provider has to accept the new details
+   * before anything is replaced, so a typo never locks you out.
+   */
+  function openLogin() {
+    if (!A || !A.changeLogin) { toast('Needs the Fire TV app'); return; }
+    var conn = A.connection() ? JSON.parse(A.connection()) : { server: '', username: '' };
+    var el = $('#login'), back = Z.settings ? Z.settings.index : 0, busy = false, open = true;
+    S.serversOpen = true; el.classList.remove('hidden');
+    el.innerHTML = '<div class="login-card clogin"><h1>Change your login</h1><div id="cerr"></div><div class="sub">Change only what’s different. Your current login keeps working until the new one is accepted.</div>' +
+      '<div class="field f"><label>Server address</label><input id="cserver" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
+      '<div class="field f"><label>Username</label><input id="cuser" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
+      '<div class="field f"><label>Password</label><input id="cpass" type="password" placeholder="Leave empty to keep the same one" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
+      '<div class="setting f"><div class="l"><b>Show password as I type</b></div><div class="v"></div></div>' +
+      '<div class="cbtns"><div class="btn primary f">Save</div><div class="btn f">Cancel</div></div></div>';
+    var ins = [$('#cserver'), $('#cuser'), $('#cpass')], els = [].slice.call(el.querySelectorAll('.f')), top = els.slice(0, 4), btns = els.slice(4), err = $('#cerr'), show = false;
+    ins[0].value = conn.server; ins[1].value = conn.username;
+    var sw = function () { top[3].querySelector('.v').innerHTML = '<span class="sw' + (show ? ' on' : '') + '"><i></i></span><em>' + (show ? 'On' : 'Off') + '</em>'; ins[2].type = show ? 'text' : 'password'; }; sw();
+    ins[1].addEventListener('input', function () { ins[2].placeholder = ins[1].value.trim() === conn.username ? 'Leave empty to keep the same one' : 'Password for this username'; });
+    function close() { open = false; S.serversOpen = false; el.classList.add('hidden'); el.innerHTML = ''; delete Z.clog; delete Z.cbtn; S.infoAt = 0; render(); focusZone('settings', back); }
+    function leave() { if (S.backStack[S.backStack.length - 1] === close) S.backStack.pop(); close(); }
+    S.backStack.push(close);
+    listZone('clog', top, { exits: { down: 'cbtn' }, ok: function (i) { if (busy) return; if (i < 3) ins[i].focus(); else { show = !show; sw(); } } });
+    listZone('cbtn', btns, { horizontal: true, exits: { up: 'clog' }, ok: function (i) { if (i === 1) leave(); else submit(); } });
+    focusZone('clog', 0);
+    function fail(t, h) { $('.sub', el).classList.add('hidden'); err.innerHTML = '<div class="err"><b>' + esc(t) + '</b>' + esc(h || '') + '</div>'; }
+    function submit() {
+      if (busy) return;
+      var server = ins[0].value.trim(), user = ins[1].value.trim(), pass = ins[2].value;
+      if (!server || !user) { fail('Fill in the server address and username.'); return; }
+      if (!pass && user !== conn.username) { fail('Enter the password for this username.'); return; }
+      if (!pass && server === conn.server) { leave(); toast('Nothing was changed'); return; }
+      busy = true; err.innerHTML = ''; btns[0].textContent = 'Checking…';
+      nativeCall('changeLogin', server, user, pass).then(function (r) {
+        busy = false;
+        if (r.error) { if (open) { btns[0].textContent = 'Save'; fail(r.error.message, (r.error.hint ? r.error.hint + ' ' : '') + 'Your current login hasn’t changed.'); } else toast('Login not changed: ' + r.error.message); return; }
+        S.account = r.account; save('account', r.account, 0); S.servers = null;
+        if (!r.sameUser) S.lib.overrides = {};
+        if (r.changed) { S.seriesCache = {}; localStorage.removeItem('seriesCache'); S.vodInfo = {}; S.feedHealth = {}; save('feedHealth', {}, 0); S.recs = null; saveLib(); }
+        if (open) leave();
+        if (r.changed) { S.refreshing = false; refreshAll(true); toast('Login saved. Loading your channels…'); } else toast('Login saved');
+      });
+    }
+  }
+
   function openServers() {
     if (!A || !A.servers) { toast('Needs the Fire TV app'); return; }
     var el = $('#login'), back = Z.settings ? Z.settings.index : 0, armed = -1, busy = false, msg = '';

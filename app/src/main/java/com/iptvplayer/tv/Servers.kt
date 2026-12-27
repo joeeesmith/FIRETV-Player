@@ -67,6 +67,9 @@ object Servers {
         if (prefs(ctx).getString("active", null)?.let(::norm) == norm(url)) prefs(ctx).edit().remove("active").apply()
     }
 
+    /** Back to the main address, keeping the backups. */
+    fun useMain(ctx: Context) { prefs(ctx).edit().remove("active").apply() }
+
     fun clear(ctx: Context) { prefs(ctx).edit().clear().apply() }
 
     /**

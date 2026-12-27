@@ -43,6 +43,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: iptvplayer
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: gradle --no-daemon :app:assembleRelease
 
       - name: Name the APK

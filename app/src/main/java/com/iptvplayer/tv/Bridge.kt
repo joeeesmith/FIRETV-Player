@@ -62,6 +62,67 @@ class Bridge(private val act: MainActivity) {
     }
 
     /**
+     * Changes the server address, username or password from Settings. The new details are checked with the provider
+     * first; if they don't work, the current login stays as it is. An empty password means "keep the one saved".
+     */
+    @JavascriptInterface fun changeLogin(server: String, username: String, password: String, cb: String) {
+        io.execute {
+            val result = try {
+                val prev = CredStore.load(act)
+                val sameUser = prev != null && prev.username == username.trim()
+                val pass = if (password.isBlank() && sameUser) prev!!.password else password
+                if (pass.isBlank()) throw XtreamException("invalidCredentials", "Enter the password for this username.")
+                val (c, account) = Xtream.connect(server, username, pass)
+                val moved = prev == null || prev.server != c.server
+                CredStore.save(act, c)
+                if (!sameUser) Servers.clear(act) else if (moved) Servers.useMain(act)
+                if (!sameUser || moved) { clearCache(); Guide.clear(act) }
+                JSONObject().put("account", account).put("server", c.server).put("sameUser", sameUser).put("changed", !sameUser || moved)
+            } catch (e: Throwable) {
+                JSONObject().put("error", Xtream.mapError(e).toJson())
+            }
+            act.callJs(cb, result.toString())
+        }
+    }
+
+    /** Whether this Firestick can decode 4K smoothly (in hardware) and whether the TV it's plugged into shows 4K. */
+    @JavascriptInterface fun uhd(): String {
+        val decoder = try {
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { ci ->
+                val n = ci.name.lowercase()
+                !ci.isEncoder && !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && "video/hevc" in ci.supportedTypes.map { it.lowercase() } &&
+                    ci.getCapabilitiesForType("video/hevc").videoCapabilities?.isSizeSupported(3840, 2160) == true
+            }
+        } catch (e: Exception) { false }
+        val screen = try {
+            @Suppress("DEPRECATION") val d = act.windowManager.defaultDisplay
+            android.os.Build.VERSION.SDK_INT >= 23 && d.supportedModes.any { maxOf(it.physicalWidth, it.physicalHeight) >= 3840 }
+        } catch (e: Exception) { false }
+        return JSONObject().put("decoder", decoder).put("screen", screen).toString()
+    }
+
+    // ───────── Film database (TMDB) ─────────
+
+    /** True when this build carries a TMDB key. Without one, recommendations use the provider's own details only. */
+    @JavascriptInterface fun hasTmdb(): Boolean = BuildConfig.TMDB_KEY.isNotBlank()
+
+    /** Looks something up on TMDB. The key is added here, never in the page, and only TMDB's API can be reached. */
+    @JavascriptInterface fun tmdb(path: String, cb: String) {
+        io.execute {
+            val r = try {
+                val key = BuildConfig.TMDB_KEY.trim()
+                if (key.isEmpty() || !Regex("^/(search|movie|tv)/[A-Za-z0-9/_]+(\\?.*)?$").matches(path)) throw IllegalArgumentException("Not allowed")
+                val req = okhttp3.Request.Builder().header("Accept", "application/json")
+                // TMDB gives out two kinds of key: a short one that goes in the address, and a long one that goes in a header.
+                if (key.length > 40) req.url("https://api.themoviedb.org/3$path").header("Authorization", "Bearer $key")
+                else req.url("https://api.themoviedb.org/3$path" + (if ('?' in path) "&" else "?") + "api_key=" + key)
+                syncHttpClient.newCall(req.build()).execute().use { res -> JSONObject().put("status", res.code).put("body", res.body?.string() ?: "") }
+            } catch (e: Throwable) { JSONObject().put("status", 0) }
+            act.callJs(cb, r.toString())
+        }
+    }
+
+    /**
      * Measures download speed from the provider for about 7 seconds. A film downloads as fast as the line allows,
      * so it measures real capacity; a live channel only shows the channel's own bitrate.
      */

@@ -399,3 +399,60 @@ svg.i { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round
 .sheet-b { padding: 1.5rem 2rem; border-radius: 1.4rem; background: var(--surface); font-size: 2rem; font-weight: 600; }
 .sheet-b.focus { background: var(--accent); color: var(--on-accent); }
 .sheet-p { font-size: 1.8rem; line-height: 1.45; color: var(--text-2, inherit); opacity: .85; margin-bottom: 1.2rem; }
+
+/* ── Settings: groups down the side, rows on the right ── */
+.setwrap { flex: 1; min-height: 0; display: flex; gap: 3rem; margin-top: 2.2rem; }
+.setnav { width: 27rem; flex: none; display: flex; flex-direction: column; gap: .5rem; }
+.sn { display: flex; align-items: center; gap: 1.3rem; padding: 1.25rem 1.6rem; border-radius: 1.2rem; color: var(--text-2); font-size: 1.55rem; font-weight: 600; line-height: 1.2; }
+.sn svg { width: 2.2rem; height: 2.2rem; flex: none; }
+.sn.sel { color: var(--text); background: var(--surface); }
+.sn.focus { background: var(--accent); color: var(--on-accent); }
+.setlist { flex: 1; min-width: 0; overflow: hidden; position: relative; padding-bottom: 4rem; }
+.setlist section { margin-bottom: 2.8rem; }
+.setlist h2 { font-size: 1.9rem; font-weight: 700; padding: 0 0 1rem .4rem; }
+.sbox { background: var(--surface); border-radius: 1.6rem; overflow: hidden; }
+.sbox .setting { background: none; border-radius: 0; min-height: 6.6rem; padding: 1.1rem 2.2rem; }
+.sbox .setting + .setting { border-top: 1px solid var(--line); }
+.sbox .setting .l { min-width: 0; }
+.sbox .setting .l b { font-weight: 600; }
+.sbox .setting .l small { display: block; margin-top: .25rem; line-height: 1.4; }
+.setting .v { display: flex; align-items: center; gap: 1rem; flex: none; }
+.sbox .setting .v { color: var(--text); font-weight: 600; }
+.sbox .setting.info .v { color: var(--text-2); }
+.sbox .setting.focus { background: var(--accent); color: var(--on-accent); }
+.sbox .setting.focus .v, .sbox .setting.focus small { color: var(--on-accent); }
+.setting .v em { font-style: normal; min-width: 2.6rem; }
+.setting .v .tmdb { height: 1.6rem; }
+.setting.focus .v .tmdb { background: #fff; padding: .4rem .7rem; height: 2.4rem; border-radius: .5rem; }
+.sw { width: 4.4rem; height: 2.5rem; border-radius: 2rem; background: var(--surface-2); border: .2rem solid var(--text-2); position: relative; flex: none; }
+.sw i { position: absolute; left: .3rem; top: .3rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--text-2); }
+.sw.on { background: var(--teal); border-color: var(--teal); }
+.sw.on i { left: 2.2rem; background: #fff; }
+.setting.focus .sw { border-color: var(--on-accent); }
+.setting.focus .sw:not(.on) { background: transparent; } .setting.focus .sw:not(.on) i { background: var(--on-accent); }
+.size-large .setnav { width: 23rem; } .size-large .setwrap { gap: 2rem; }
+.size-binoculars .setnav { display: none; }
+.cbtns { display: flex; gap: 1.4rem; margin-top: .6rem; } .cbtns .btn { flex: 1; justify-content: center; }
+.login-card .setting { min-height: 5.2rem; }
+/* ── Star ratings ── */
+.rate-bg { background: rgba(3,9,17,.82); z-index: 5; }
+.stars { display: flex; justify-content: space-between; padding: .6rem 1rem; }
+.st { width: 7.6rem; height: 7.6rem; border-radius: 50%; display: grid; place-items: center; color: var(--text-2); }
+.st svg { width: 4.6rem; height: 4.6rem; }
+.st.lit { color: var(--warn); } .st.lit svg path { fill: currentColor; }
+.st.focus { outline: .35rem solid var(--pale); background: var(--glass); }
+.theme-light .st.focus { outline-color: var(--navy); }
+.st-w { text-align: center; font-size: 1.9rem; font-weight: 700; min-height: 2.6rem; }
+.rate-bg .sheet-p { font-size: 1.4rem; margin: .6rem 0 0; }
+.rate-bg .sheet-b { text-align: center; font-size: 1.6rem; }
+.rb.on svg path { fill: none; }
+/* ── Accessibility ── */
+.bold-text body, .bold-text .setting small, .bold-text .hero-plot, .bold-text .poster .cap { font-weight: 700 !important; }
+.bold-text.theme-dark { --text-2: #ccd0f2; } .bold-text.theme-light { --text-2: #1f3850; } .bold-text.theme-grey { --text-2: #bdbdbd; }
+.calm #app *, .calm #overlay *, .calm #login * { transition: none !important; animation: none !important; }
+.sbox .setting.focus { transform: none; outline: none; }
+.login-card .setting .v { color: var(--text); font-weight: 600; } .login-card .sub { line-height: 1.4; }
+.login-card .setting.focus .v { color: var(--on-accent); }
+/* Sized by the screen's height so it always fits, even at Binoculars size. */
+.clogin { width: auto; min-width: min(68rem, 92vw); max-width: 92vw; padding: 3vh 4rem; gap: 1.6vh; } .clogin h1 { font-size: min(3rem, 6vh); }
+#login .clogin .field, #login .clogin .btn, .clogin .setting { height: min(5.6rem, 10.5vh); min-height: 0; } .clogin .sub, .clogin .err { font-size: min(1.45rem, 3.4vh); } .clogin .err { padding: 1.4vh 1.8rem; } .clogin .err b { font-size: inherit; }
